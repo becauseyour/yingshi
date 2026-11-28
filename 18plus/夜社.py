@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）短链跳转
 
@@ -69,11 +69,15 @@ async def _get(path):
 
 def _cards(html):
     out, seen = [], set()
-    for vid, name, block in re.findall(r'<a\s+href="/play/(\d+)/\d+/\d+\.html"\s*title="([^"]*)"[^>]*>(.*?)</a>', html or "", re.S):
+    # 属性间可能没有空格
+    for m in re.finditer(r'href="/play/(\d+)/\d+/\d+\.html"[^>]*title="([^"]*)"', html or ""):
+        vid, name = m.group(1), m.group(2)
         if vid in seen:
             continue
         seen.add(vid)
-        pic = re.search(r'src="(https://[^"]*\.(?:webp|avif|png|jpg|jpeg))"', block)
+        # 找附近的图片
+        chunk = html[m.start():m.end()+500] if html else ""
+        pic = re.search(r'src="(https://[^"]+\.(?:webp|avif|png|jpg|jpeg))"', chunk)
         pic = pic.group(1) if pic else ""
         out.append({"vod_id": vid, "vod_name": name.strip(), "vod_pic": pic, "vod_remarks": ""})
     return out
