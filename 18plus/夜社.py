@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）短链跳转
 
@@ -49,17 +49,20 @@ async def _get(path):
     try:
         res = await OmniBox.request(url, {"method": "GET", "headers": {
             "User-Agent": UA, "Referer": domain + "/"
-        }, "timeout": 15})
+        }, "timeout": 20})
         text = res.get("body") or ""
-        # base64 混淆
-        b64 = re.search(r'var\s+a\s*=\s*"([A-Za-z0-9+/=]+)"', text)
-        if b64:
-            try:
-                dec = base64.b64decode(b64.group(1)).decode("utf-8", "ignore")
-                if len(dec) > len(text) * 0.3:
-                    return dec
-            except Exception:
-                pass
+        # base64 混淆（可能很长）
+        start = text.find('var a="')
+        if start > 0:
+            start += 7
+            end = text.find('"', start)
+            if end > start:
+                try:
+                    dec = base64.b64decode(text[start:end]).decode("utf-8", "ignore")
+                    if len(dec) > 1000:
+                        return dec
+                except Exception:
+                    pass
         return text
     except Exception:
         return ""
