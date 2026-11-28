@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.5
+# @version 1.0.6
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）
 
@@ -10,7 +10,7 @@ import base64
 from urllib.parse import quote, unquote
 from spider_runner import OmniBox, run
 
-SHORT_URL = "https://ysurl.win/755WwN"
+SHORT = "https://ysurl.win/755WwN"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
 
 CLASSES = [
@@ -22,63 +22,43 @@ CLASSES = [
     {"type_id": "1", "type_name": "动漫"},
 ]
 
-_domain = ""
+_dom = ""
 
-async def _get_domain():
-    global _domain
-    if _domain:
-        return _domain
+async def _req(url):
     try:
-        res = await OmniBox.request(SHORT_URL, {"method": "GET", "headers": {"User-Agent": UA}, "timeout": 15})
-        final = res.get("url") or ""
-        body = res.get("body") or ""
-        # 从最终 URL 提取
-        m = re.match(r"(https?://[^/?]+)", final)
-        if m:
-            d = m.group(1)
-            if "ysurl" not in d:
-                _domain = d
-                return _domain
-        # 从 body 里找域名
-        for pat in [r'https?://[^"\'\s<>]+dongsengames[^"\'\s<>]*', r'https?://[^"\'\s<>]+solar[^"\'\s<>]*']:
-            m2 = re.search(pat, body)
-            if m2:
-                dm = re.match(r"(https?://[^/?]+)", m2.group(0))
-                if dm:
-                    _domain = dm.group(1)
-                    return _domain
+        res = await OmniBox.request(url, {"method": "GET", "headers": {"User-Agent": UA}, "timeout": 20})
+        return res.get("url") or "", res.get("body") or ""
     except Exception:
-        pass
+        return "", ""
+
+async def _domain():
+    global _dom
+    if _dom:
+        return _dom
+    final, body = await _req(SHORT)
+    m = re.match(r"(https?://[^/?]+)", final)
+    if m and "ysurl" not in m.group(1):
+        _dom = m.group(1)
+        return _dom
+    # 从 body 找
+    for pat in [r'https?://[^"\'\s<>]*dongsengames[^"\'\s<>]*', r'https?://[^"\'\s<>]*solar[^"\'\s<>]*']:
+        m2 = re.search(pat, body)
+        if m2:
+            dm = re.match(r"(https?://[^/?]+)", m2.group(0))
+            if dm:
+                _dom = dm.group(1)
+                return _dom
     return ""
 
-async def _fetch(path):
-    domain = await _get_domain()
-    if not domain:
-        # 直接请求短链拿内容
-        try:
-            res = await OmniBox.request(SHORT_URL, {"method": "GET", "headers": {"User-Agent": UA}, "timeout": 15})
-            return res.get("body") or ""
-        except Exception:
-            return ""
-    url = domain + path if not path.startswith("http") else path
-    try:
-        res = await OmniBox.request(url, {"method": "GET", "headers": {"User-Agent": UA, "Referer": domain + "/"}, "timeout": 15})
-        return res.get("body") or ""
-    except Exception:
-        return ""
-
 def _decode(text):
-    if not text:
-        return ""
-    start = text.find('var a="')
-    if start < 0:
-        return text
-    start += 7
-    end = text.find('"', start)
-    if end <= start:
+    if not text or 'var a="' not in text:
+        return text or ""
+    s = text.find('var a="') + 7
+    e = text.find('"', s)
+    if e <= s:
         return text
     try:
-        return base64.b64decode(text[start:end]).decode("utf-8", "ignore")
+        return base64.b64decode(text[s:e]).decode("utf-8", "ignore")
     except Exception:
         return text
 
@@ -87,21 +67,25 @@ def _cards(html):
     if not html:
         return out
     for m in re.finditer(r'href="/play/(\d+)/\d+/\d+\.html"[^>]*title="([^"]*)"', html):
-        vid, name = m.group(1), m.group(2)
-        if vid in seen or not name.strip():
+        vid, name = m.group(1), m.group(2).strip()
+        if not name or vid in seen:
             continue
         seen.add(vid)
-        chunk = html[m.start():m.end()+800]
-        pic_m = re.search(r'src="(https://[^"]+\.(?:webp|avif|png|jpg|jpeg))"', chunk)
-        pic = pic_m.group(1) if pic_m else ""
-        out.append({"vod_id": vid, "vod_name": name.strip(), "vod_pic": pic, "vod_remarks": ""})
+        chunk = html[m.start():m.end() + 1000]
+        pm = re.search(r'src="(https://[^"]+\.(?:webp|avif|png|jpg|jpeg))"', chunk)
+        out.append({"vod_id": vid, "vod_name": name, "vod_pic": pm.group(1) if pm else "", "vod_remarks": ""})
     return out
 
 async def home(params, context):
     try:
-        raw = await _fetch("/type/13.html")
-        html = _decode(raw)
+        final, body = await _req(SHORT)
+        html = _decode(body)
         items = _cards(html)
+        # 缓存域名
+        global _dom
+        m = re.match(r"(https?://[^/?]+)", final)
+        if m and "ysurl" not in m.group(1):
+            _dom = m.group(1)
         return {"class": CLASSES, "list": items[:30], "filters": {}}
     except Exception:
         return {"class": CLASSES, "list": [], "filters": {}}
@@ -111,10 +95,12 @@ async def category(params, context):
         p = params or {}
         tid = str(p.get("categoryId") or "13")
         page = int(p.get("page") or 1)
+        dom = await _domain()
+        if not dom:
+            return {"list": [], "page": 1, "pagecount": 0, "total": 0}
         path = f"/type/{tid}-{page}.html" if page > 1 else f"/type/{tid}.html"
-        raw = await _fetch(path)
-        html = _decode(raw)
-        items = _cards(html)
+        _, body = await _req(dom + path)
+        items = _cards(_decode(body))
         return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 15 else 0), "total": len(items)}
     except Exception:
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -126,10 +112,12 @@ async def search(params, context):
         page = int(p.get("page") or 1)
         if not key:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+        dom = await _domain()
+        if not dom:
+            return {"list": [], "page": 1, "pagecount": 0, "total": 0}
         path = f"/vod/search/wd/{quote(key)}.html" if page == 1 else f"/vod/search/wd/{quote(key)}-{page}.html"
-        raw = await _fetch(path)
-        html = _decode(raw)
-        items = _cards(html)
+        _, body = await _req(dom + path)
+        items = _cards(_decode(body))
         return {"list": items, "page": page, "pagecount": 1, "total": len(items)}
     except Exception:
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -140,10 +128,13 @@ async def detail(params, context):
         vid = str(p.get("videoId") or p.get("id") or "").strip()
         if not vid:
             return {"list": []}
-        raw = await _fetch(f"/play/{vid}/1/1.html")
-        html = _decode(raw)
-        title_m = re.search(r"<title>([^<]+)</title>", html or "")
-        title = title_m.group(1).split(" - ")[0].strip() if title_m else vid
+        dom = await _domain()
+        if not dom:
+            return {"list": []}
+        _, body = await _req(f"{dom}/play/{vid}/1/1.html")
+        html = _decode(body)
+        tm = re.search(r"<title>([^<]+)</title>", html or "")
+        title = tm.group(1).split(" - ")[0].strip() if tm else vid
         return {"list": [{"vod_id": vid, "vod_name": title, "vod_pic": "",
                           "vod_play_sources": [{"name": "夜社", "episodes": [{"name": "播放", "playId": f"/play/{vid}/1/1.html"}]}]}]}
     except Exception:
@@ -153,12 +144,13 @@ async def play(params, context):
     try:
         p = params or {}
         pid = str(p.get("playId") or "").strip()
-        domain = await _get_domain() or "https://yeshe.tv"
-        headers = {"User-Agent": UA, "Referer": domain + "/"}
+        dom = await _domain() or "https://yeshe.tv"
+        headers = {"User-Agent": UA, "Referer": dom + "/"}
         if pid.startswith("http") and re.search(r"\.(m3u8|mp4)", pid, re.I):
             return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
-        raw = await _fetch(pid if pid.startswith("/") else "/" + pid)
-        html = _decode(raw)
+        path = pid if pid.startswith("/") else "/" + pid
+        _, body = await _req(dom + path)
+        html = _decode(body)
         m = re.search(r"player_aaaa\s*=\s*(\{[^}]+\})", html or "")
         if m:
             try:
