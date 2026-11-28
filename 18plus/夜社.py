@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.6
+# @version 1.0.7
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）
 
@@ -13,12 +13,14 @@ from spider_runner import OmniBox, run
 SHORT = "https://ysurl.win/755WwN"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
 
-CLASSES = [
+FALLBACK_CLASSES = [
     {"type_id": "13", "type_name": "AI短剧"},
-    {"type_id": "2", "type_name": "视频"},
+    {"type_id": "36", "type_name": "擦边短剧"},
     {"type_id": "11", "type_name": "国产视频"},
     {"type_id": "12", "type_name": "日本AV"},
     {"type_id": "14", "type_name": "欧美无码"},
+    {"type_id": "35", "type_name": "韩国BJ"},
+    {"type_id": "2", "type_name": "视频"},
     {"type_id": "1", "type_name": "动漫"},
 ]
 
@@ -76,19 +78,29 @@ def _cards(html):
         out.append({"vod_id": vid, "vod_name": name, "vod_pic": pm.group(1) if pm else "", "vod_remarks": ""})
     return out
 
+def _classes(html):
+    out, seen = [], set()
+    for m in re.finditer(r'href="/type/(\d+)\.html"[^>]*>([^<]+)', html or ""):
+        tid, name = m.group(1), m.group(2).strip()
+        if tid in seen or not name or len(name) > 20:
+            continue
+        seen.add(tid)
+        out.append({"type_id": tid, "type_name": name})
+    return out if out else FALLBACK_CLASSES
+
 async def home(params, context):
     try:
         final, body = await _req(SHORT)
         html = _decode(body)
         items = _cards(html)
-        # 缓存域名
+        classes = _classes(html)
         global _dom
         m = re.match(r"(https?://[^/?]+)", final)
         if m and "ysurl" not in m.group(1):
             _dom = m.group(1)
-        return {"class": CLASSES, "list": items[:30], "filters": {}}
+        return {"class": classes, "list": items[:30], "filters": {}}
     except Exception:
-        return {"class": CLASSES, "list": [], "filters": {}}
+        return {"class": FALLBACK_CLASSES, "list": [], "filters": {}}
 
 async def category(params, context):
     try:
