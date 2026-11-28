@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）短链跳转
 
@@ -32,12 +32,21 @@ async def _resolve():
     if _domain:
         return _domain
     try:
-        res = await OmniBox.request(SHORT_URL, {"method": "GET", "headers": {"User-Agent": UA}, "timeout": 10})
+        res = await OmniBox.request(SHORT_URL, {"method": "GET", "headers": {"User-Agent": UA}, "timeout": 15})
+        # 优先用最终 URL
         final = res.get("url") or ""
         m = re.match(r"(https?://[^/]+)", final)
-        if m:
+        if m and "dongsengames" in final or "solar" in final:
             _domain = m.group(1).rstrip("/")
             return _domain
+        # 从 body 里找跳转
+        body = res.get("body") or ""
+        m2 = re.search(r'(https?://[^"\s]+dongsengames[^"\s]*)', body)
+        if m2:
+            dm = re.match(r"(https?://[^/]+)", m2.group(1))
+            if dm:
+                _domain = dm.group(1).rstrip("/")
+                return _domain
     except Exception:
         pass
     _domain = FALLBACK
