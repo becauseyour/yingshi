@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # @name Hanime1
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/Hanime1.py
 # @description Hanime1 里番源（OmniBox）：多镜像自愈、分类筛选、原画直链、相关推荐
 
 """
 Hanime1 — OmniBox 适配版
-镜像: hanime1.me / hanime1.com 等
+镜像: hanimeone.me（免 CF）/ hanime1.me / hanime1.com
 列表: /search?genre=&page=
 详情: /watch?v= 提取 <source> mp4
-说明: Cloudflare 可能拦截机房 IP，家庭网络一般可正常使用
+说明: hanime1.me 对机房 IP 常回 Cloudflare 403，优先走 hanimeone.me
 """
 
 import re
@@ -19,11 +19,11 @@ from urllib.parse import quote, urlparse
 from spider_runner import OmniBox, run
 
 MIRROR_POOL = [
+    "https://hanimeone.me",
+    "https://hanimeone.com",
     "https://hanime1.me",
     "https://www.hanime1.me",
     "https://hanime1.com",
-    "https://www.hanime101.com",
-    "https://www.hanime999.cc",
 ]
 
 UA = (
@@ -89,11 +89,10 @@ async def _raw_get(url, timeout=12):
 async def _check_host(base):
     try:
         code, text = await _raw_get(base.rstrip("/") + "/", timeout=8)
-        # CF 挑战页通常很短且含 cloudflare / challenge
-        if code == 200 and len(text) > 3000 and "cf-browser-verification" not in text.lower():
-            return True
-        # 有些节点 200 但内容完整
-        if code == 200 and ("hanime" in text.lower() or "/watch?v=" in text):
+        low = (text or "").lower()
+        if "cf-browser-verification" in low or "just a moment" in low or "attention required" in low:
+            return False
+        if code == 200 and len(text) > 3000 and ("/watch?v=" in text or "hanime" in low):
             return True
         return False
     except Exception:
@@ -153,7 +152,13 @@ async def _fetch(path_or_url, retry=True):
         url = _site_url + (path_or_url if path_or_url.startswith("/") else "/" + path_or_url)
 
     code, text = await _raw_get(url)
-    if code == 200 and text and "cf-browser-verification" not in text.lower():
+    low = (text or "").lower()
+    blocked = (
+        "cf-browser-verification" in low
+        or "just a moment" in low
+        or "attention required" in low
+    )
+    if code == 200 and text and not blocked:
         return text
 
     if retry:
