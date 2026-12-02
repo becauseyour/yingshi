@@ -1,359 +1,255 @@
 # -*- coding: utf-8 -*-
 # @name 低端影视
-# @version 1.0.1
-# @description 低端影视 m.ddys.net（OmniBox）：强制移动端 UA 以支持 PC/移动端客户端；分类筛选/搜索/多线路播放
+# @version 2.0.0
+# @description 低端影视（OmniBox）：基于新站公开 REST API（ddys.cloud / ddys.io / ddys.fyi /api/v1），支持分类筛选、搜索、详情、多线路 m3u8 直链播放
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/低端影视.py
-import html
-import json
-import re
-from urllib.parse import quote, unquote
 
 from spider_runner import OmniBox, run
 
-HOST = "https://m.ddys.net"
-# 站点对 PC UA 返回 404，必须强制使用移动端 UA（兼容 PC 与移动端 OmniBox 客户端）
+# 公开 API 基址（优先环境变量，否则按顺序尝试）
+API_BASES = [
+    "https://ddys.cloud/api/v1",
+    "https://ddys.io/api/v1",
+    "https://ddys.fyi/api/v1",
+]
+API_BASE = None  # 运行时选定
+
 UA = (
-    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
-)
-PC_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 
-CLASSES = [
-    {"type_id": "1", "type_name": "电影"},
-    {"type_id": "2", "type_name": "连续剧"},
-    {"type_id": "26", "type_name": "短剧"},
-    {"type_id": "3", "type_name": "综艺"},
-    {"type_id": "4", "type_name": "动漫"},
-    {"type_id": "20", "type_name": "纪录片"},
+# 默认分类（API /types 也会动态获取）
+DEFAULT_CLASSES = [
+    {"type_id": "movie", "type_name": "电影"},
+    {"type_id": "series", "type_name": "剧集"},
+    {"type_id": "variety", "type_name": "综艺"},
+    {"type_id": "anime", "type_name": "动漫"},
 ]
-MOVIE_TYPES = [
-    ("动作片", "6"), ("喜剧片", "7"), ("爱情片", "8"), ("科幻片", "9"),
-    ("恐怖片", "10"), ("剧情片", "11"), ("战争片", "12"), ("动画片", "21"), ("纪录片", "20"),
-]
-SERIES_TYPES = [
-    ("国产剧", "13"), ("港台剧", "14"), ("日韩剧", "15"), ("欧美剧", "16"), ("海外剧", "22"),
-]
-MOVIE_GENRES = "喜剧,爱情,恐怖,动作,科幻,剧情,战争,警匪,犯罪,动画,奇幻,武侠,冒险,枪战,悬疑,惊悚"
-SERIES_GENRES = "爱情,古装,战争,偶像,喜剧,家庭,犯罪,动作,奇幻,剧情,历史,经典,乡村,情景"
-SHORT_GENRES = "重生,穿越,现代,反转,都市,古装,闪婚,悬疑,男频,逆袭"
-VARIETY_GENRES = "选秀,情感,访谈,播报,旅游,音乐,美食,纪实,曲艺,生活,游戏,财经,求职"
-ANIME_GENRES = "情感,科幻,热血,推理,搞笑,冒险,萝莉,校园,动作,机战,运动,战争,益智,励志,其他"
-MOVIE_AREAS = "中国大陆,中国香港,中国台湾,美国,日本,韩国,英国,法国,德国,意大利,西班牙,印度,泰国,俄罗斯,加拿大"
-OTHER_AREAS = "中国大陆,美国,香港,台湾,日本,韩国,英国,法国,德国"
-YEARS = "2026,2025,2024,2023,2022,2021,2020,2019,2018,2017,2016,2015,2014,2013,2012,2011,2010,更早"
-
-CARD_RE = re.compile(
-    r'<a\b([^>]*class=["\'][^"\']*stui-vodlist__thumb[^"\']*["\'][^>]*)>(.*?)</a>',
-    re.I | re.S,
-)
-PLAYLIST_RE = re.compile(
-    r'<h3>(.*?)</h3>\s*</div>\s*<ul\b[^>]*class=["\'][^"\']*stui-content__playlist[^"\']*["\'][^>]*>(.*?)</ul>',
-    re.I | re.S,
-)
-ANCHOR_RE = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.I | re.S)
 
 
-def _attr(tag, name):
-    m = re.search(r"(?:^|\s)" + re.escape(name) + r'\s*=\s*["\']([^"\']*)', tag or "", re.I | re.S)
-    return html.unescape(m.group(1)) if m else ""
-
-
-def _clean(value):
-    value = re.sub(r"<script\b[^>]*>.*?</script>", "", value or "", flags=re.I | re.S)
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", value))).strip()
-
-
-def _match(source, pattern):
-    m = re.search(pattern, source or "", re.I | re.S)
-    return m.group(1) if m else ""
+async def _request(path, params=None):
+    """请求 API，自动切换可用基址"""
+    global API_BASE
+    bases = [API_BASE] if API_BASE else API_BASES
+    last_err = None
+    for base in bases:
+        if not base:
+            continue
+        url = base.rstrip("/") + path
+        if params:
+            from urllib.parse import urlencode
+            qs = urlencode({k: v for k, v in params.items() if v not in (None, "")})
+            if qs:
+                url += "?" + qs
+        try:
+            res = await OmniBox.request(
+                url,
+                {
+                    "method": "GET",
+                    "headers": {"User-Agent": UA, "Accept": "application/json"},
+                    "timeout": 15,
+                },
+            )
+            status = res.get("statusCode")
+            body = res.get("body") or ""
+            if status == 200 and body.strip().startswith("{"):
+                data = __import__("json").loads(body)
+                if data.get("success"):
+                    if not API_BASE:
+                        API_BASE = base
+                    return data
+        except Exception as e:
+            last_err = e
+            continue
+    raise Exception(f"API 请求失败: {path} ({last_err})")
 
 
 def _page(value):
     try:
-        return max(1, int(value))
+        return max(1, int(value or 1))
     except (ValueError, TypeError):
         return 1
 
 
-def _values(names):
-    return [{"name": "全部", "value": ""}] + [{"name": n, "value": n} for n in names.split(",")]
-
-
-def _group(name, key, values):
-    return {"key": key, "name": name, "value": values}
-
-
-def _filters():
-    filters = {}
-    for item in CLASSES:
-        tid = item["type_id"]
-        groups = []
-        if tid in ("1", "2"):
-            types = MOVIE_TYPES if tid == "1" else SERIES_TYPES
-            groups.append(
-                _group(
-                    "类型",
-                    "type",
-                    [{"name": "全部", "value": tid}] + [{"name": n, "value": v} for n, v in types],
-                )
-            )
-        genre = {
-            "2": SERIES_GENRES,
-            "26": SHORT_GENRES,
-            "3": VARIETY_GENRES,
-            "4": ANIME_GENRES,
-        }.get(tid, MOVIE_GENRES)
-        groups.append(_group("剧情", "genre", _values(genre)))
-        if tid != "26":
-            areas = OTHER_AREAS if tid in ("3", "4") else MOVIE_AREAS
-            groups.append(_group("地区", "area", _values(areas)))
-            groups.append(_group("年份", "year", _values(YEARS)))
-        filters[tid] = groups
-    return filters
-
-
-def _category_path(tid, page, extend):
-    ext = extend if isinstance(extend, dict) else {}
-    selected = {k: str(ext.get(k) or "").strip() for k in ("type", "area", "genre", "year")}
-    if not any(selected.values()):
-        return "/class/{}-{}.html".format(tid, page)
-    allowed = MOVIE_TYPES if tid == "1" else SERIES_TYPES if tid == "2" else []
-    type_id = selected["type"]
-    if type_id not in [tid] + [v for _, v in allowed]:
-        type_id = tid
-    fields = [""] * 12
-    fields[0], fields[1], fields[3], fields[11] = (
-        type_id,
-        selected["area"],
-        selected["genre"],
-        selected["year"],
-    )
-    if page > 1:
-        fields[8] = str(page)
-    return "/show/" + "-".join(quote(f, safe="") for f in fields) + ".html"
-
-
-def _cards(source, limit=80):
-    cards = {}
-    for attrs, body in CARD_RE.findall(source or ""):
-        path = _attr(attrs, "href")
-        m = re.search(r"/html/(\d+)\.html", path)
-        if not m or m.group(1) in cards:
+def _format_list(items):
+    out = []
+    for it in items or []:
+        slug = it.get("slug") or ""
+        if not slug:
             continue
-        name = _clean(_attr(attrs, "title"))
-        if not name:
-            continue
-        pic = _attr(attrs, "data-original") or _attr(attrs, "data-src")
-        if pic.startswith("//"):
-            pic = "https:" + pic
-        elif pic.startswith("/"):
-            pic = HOST + pic
-        cards[m.group(1)] = {
-            "vod_id": m.group(1),
-            "vod_name": name,
-            "vod_pic": pic,
-            "vod_remarks": _clean(
-                _match(body, r'<span\b[^>]*class=["\'][^"\']*pic-text[^"\']*["\'][^>]*>(.*?)</span>')
-            ),
-        }
-        if len(cards) >= limit:
-            break
-    return list(cards.values())
+        out.append(
+            {
+                "vod_id": slug,
+                "vod_name": it.get("title") or "",
+                "vod_pic": it.get("poster") or "",
+                "vod_remarks": f"{it.get('year') or ''} {it.get('rating') or ''}".strip(),
+                "vod_year": str(it.get("year") or ""),
+            }
+        )
+    return out
 
 
-def _page_count(source, current):
-    total = _match(
-        source,
-        r'<li\b[^>]*class=["\'][^"\']*\bnum\b[^"\']*["\'][^>]*>\s*<a[^>]*>\s*\d+/(\d+)',
-    )
+async def home():
     try:
-        return max(current, int(total))
-    except (ValueError, TypeError):
-        return current
+        types_data = await _request("/types")
+        classes = [
+            {"type_id": t["code"], "type_name": t["name"]}
+            for t in (types_data.get("data") or [])
+            if t.get("code")
+        ]
+        if not classes:
+            classes = DEFAULT_CLASSES
+    except Exception:
+        classes = DEFAULT_CLASSES
+
+    # 首页给一些热门
+    list_ = []
+    try:
+        hot = await _request("/hot")
+        list_ = _format_list(hot.get("data"))
+    except Exception:
+        pass
+
+    return {"class": classes, "list": list_, "filters": {}}
 
 
-async def _get(path):
-    if not path.startswith("/"):
-        path = "/" + path
-    url = HOST + path
-    res = await OmniBox.request(
-        url,
+async def category(extend):
+    extend = extend or {}
+    tid = str(extend.get("type_id") or extend.get("tid") or "movie")
+    page = _page(extend.get("page") or extend.get("pg"))
+    per_page = 20
+
+    params = {
+        "type": tid,
+        "page": page,
+        "per_page": per_page,
+        "sort": extend.get("sort") or "latest",
+    }
+    # 可选筛选
+    for k in ("genre", "region", "year"):
+        v = extend.get(k)
+        if v:
+            params[k] = v
+
+    data = await _request("/movies", params)
+    items = data.get("data") or []
+    meta = data.get("meta") or {}
+
+    return {
+        "list": _format_list(items),
+        "page": meta.get("page") or page,
+        "pagecount": meta.get("total_pages") or 1,
+        "total": meta.get("total") or len(items),
+    }
+
+
+async def search(extend):
+    extend = extend or {}
+    wd = (extend.get("wd") or extend.get("keyword") or "").strip()
+    page = _page(extend.get("page") or extend.get("pg"))
+    if not wd:
+        return {"list": [], "page": page, "pagecount": 1, "total": 0}
+
+    data = await _request("/search", {"q": wd, "type": "movie", "page": page, "per_page": 20})
+    items = data.get("data") or []
+    meta = data.get("meta") or {}
+
+    return {
+        "list": _format_list(items),
+        "page": meta.get("page") or page,
+        "pagecount": meta.get("total_pages") or 1,
+        "total": meta.get("total") or len(items),
+    }
+
+
+async def detail(extend):
+    extend = extend or {}
+    slug = str(extend.get("vod_id") or extend.get("id") or "").strip()
+    if not slug:
+        return {"vod_play_sources": []}
+
+    info = await _request(f"/movies/{slug}")
+    d = info.get("data") or {}
+
+    sources_data = await _request(f"/movies/{slug}/sources")
+    src = sources_data.get("data") or {}
+    online = src.get("online") or []
+
+    # 构建播放源
+    play_from = []
+    play_url = []
+    for i, s in enumerate(online, 1):
+        name = s.get("name") or f"线路{i}"
+        url = s.get("url") or ""
+        if url:
+            play_from.append(name)
+            play_url.append(f"{name}${url}")
+
+    # 也把下载源作为可选线路（网盘链接）
+    downloads = src.get("download") or []
+    for i, s in enumerate(downloads, 1):
+        name = s.get("name") or s.get("download_type") or f"下载{i}"
+        url = s.get("url") or ""
+        if url:
+            play_from.append(name)
+            play_url.append(f"{name}${url}")
+
+    return {
+        "vod_id": slug,
+        "vod_name": d.get("title") or "",
+        "vod_pic": d.get("poster") or "",
+        "vod_year": str(d.get("year") or ""),
+        "vod_area": d.get("region") or "",
+        "vod_actor": ", ".join(d.get("actors") or []),
+        "vod_director": ", ".join(d.get("director") or []) if isinstance(d.get("director"), list) else (d.get("director") or ""),
+        "vod_content": d.get("intro") or "",
+        "vod_remarks": f"{d.get('rating') or ''} {d.get('type') or ''}".strip(),
+        "vod_play_from": "$$$".join(play_from) if play_from else "默认",
+        "vod_play_url": "$$$".join(play_url) if play_url else "",
+        "vod_play_sources": [
+            {"name": n, "url": u.split("$", 1)[-1]} for n, u in zip(play_from, play_url)
+        ],
+    }
+
+
+async def play(extend):
+    extend = extend or {}
+    # 优先从 flag/url 或直接 url
+    url = extend.get("url") or ""
+    if not url and extend.get("flag"):
+        # 兼容某些调用方式
+        url = extend.get("flag")
+    if not url:
+        # 如果只给了 vod_id，尝试取第一条在线源
+        slug = extend.get("vod_id") or ""
+        if slug:
+            try:
+                src = await _request(f"/movies/{slug}/sources")
+                online = (src.get("data") or {}).get("online") or []
+                if online:
+                    url = online[0].get("url") or ""
+            except Exception:
+                pass
+
+    if not url:
+        return {"urls": [], "parse": 0}
+
+    # m3u8 直链
+    return {
+        "urls": [{"name": "播放", "url": url}],
+        "parse": 0,
+        "header": {"User-Agent": UA, "Referer": "https://ddys.cloud/"},
+    }
+
+
+if __name__ == "__main__":
+    run(
         {
-            "method": "GET",
-            "headers": {
-                "User-Agent": UA,
-                "Accept": "text/html,application/xhtml+xml,*/*",
-                "Accept-Language": "zh-CN,zh;q=0.9",
-                "Referer": HOST + "/",
-            },
-            "timeout": 15,
-        },
+            "home": home,
+            "category": category,
+            "search": search,
+            "detail": detail,
+            "play": play,
+        }
     )
-    status = int(res.get("statusCode") or 0)
-    if status and (status < 200 or status >= 400):
-        raise IOError("HTTP %s @ %s" % (status, url))
-    return str(res.get("body") or "")
-
-
-def _normalize_filters(params):
-    raw = params.get("filters") or params.get("filter") or params.get("extend") or {}
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except Exception:
-            raw = {}
-    return raw if isinstance(raw, dict) else {}
-
-
-async def home(params, context):
-    try:
-        cards = _cards(await _get("/index.html"), 72)
-        await OmniBox.log("info", "[低端影视][home] list=%s" % len(cards))
-        return {"class": CLASSES, "filters": _filters(), "list": cards}
-    except Exception as e:
-        await OmniBox.log("error", "[低端影视][home] %s" % e)
-        return {"class": CLASSES, "filters": _filters(), "list": []}
-
-
-async def category(params, context):
-    tid = str(params.get("categoryId") or params.get("type_id") or params.get("tid") or "1")
-    page = _page(params.get("page") or params.get("pg") or 1)
-    extend = _normalize_filters(params)
-    if tid not in {c["type_id"] for c in CLASSES}:
-        return {"list": [], "page": page, "pagecount": page, "total": 0}
-    try:
-        source = await _get(_category_path(tid, page, extend))
-        cards = _cards(source, 40)
-        pages = _page_count(source, page)
-        if len(cards) >= 20:
-            pages = max(pages, page + 1)
-        await OmniBox.log(
-            "info", "[低端影视][category] tid=%s page=%s list=%s" % (tid, page, len(cards))
-        )
-        return {"list": cards, "page": page, "pagecount": pages, "total": pages * max(1, len(cards))}
-    except Exception as e:
-        await OmniBox.log("error", "[低端影视][category] %s" % e)
-        return {"list": [], "page": page, "pagecount": page, "total": 0}
-
-
-async def search(params, context):
-    keyword = str(params.get("keyword") or params.get("wd") or params.get("key") or "").strip()
-    page = _page(params.get("page") or params.get("pg") or 1)
-    if not keyword:
-        return {"list": [], "page": page, "pagecount": 0, "total": 0}
-    fields = [keyword] + [""] * 13
-    if page > 1:
-        fields[10] = str(page)
-    path = "/so/" + "-".join(quote(v, safe="") for v in fields) + ".html"
-    try:
-        source = await _get(path)
-        cards = _cards(source, 40)
-        pages = _page_count(source, page)
-        if len(cards) >= 20:
-            pages = max(pages, page + 1)
-        await OmniBox.log(
-            "info", "[低端影视][search] kw=%s list=%s" % (keyword, len(cards))
-        )
-        return {"list": cards, "page": page, "pagecount": pages, "total": pages * max(1, len(cards))}
-    except Exception as e:
-        await OmniBox.log("error", "[低端影视][search] %s" % e)
-        return {"list": [], "page": page, "pagecount": 0, "total": 0}
-
-
-async def detail(params, context):
-    vod_id = str(params.get("videoId") or params.get("id") or params.get("vod_id") or "").strip()
-    m = re.search(r"/html/(\d+)", vod_id)
-    if m:
-        vod_id = m.group(1)
-    if not vod_id.isdigit():
-        return {"list": []}
-    try:
-        source = await _get("/html/{}.html".format(vod_id))
-        title = _clean(_match(source, r"<h1\b[^>]*>(.*?)</h1>"))
-        poster_block = _match(
-            source,
-            r'<div\b[^>]*class=["\'][^"\']*stui-content__thumb[^"\']*["\'][^>]*>(.*?)</div>',
-        )
-        poster = _attr(_match(poster_block, r"<img\b([^>]*)>"), "data-original")
-        if not poster:
-            poster = _attr(_match(source, r"<img\b([^>]*)>"), "data-original")
-        if poster.startswith("//"):
-            poster = "https:" + poster
-        elif poster.startswith("/"):
-            poster = HOST + poster
-        description = _clean(
-            _match(source, r'<span\b[^>]*class=["\']detail-content["\'][^>]*>(.*?)</span>')
-        )
-        play_sources = []
-        for name, block in PLAYLIST_RE.findall(source):
-            episodes = []
-            for attrs, body in ANCHOR_RE.findall(block):
-                route = re.search(
-                    r"/play/" + re.escape(vod_id) + r"/(\d+)/(\d+)\.html",
-                    _attr(attrs, "href"),
-                )
-                if not route:
-                    continue
-                label = _clean(body).replace("$", " ").replace("#", " ") or "播放"
-                play_id = "{}:{}:{}".format(vod_id, route.group(1), route.group(2))
-                episodes.append({"name": label, "playId": play_id})
-            if episodes:
-                play_sources.append({"name": _clean(name) or "线路", "episodes": episodes})
-        await OmniBox.log(
-            "info",
-            "[低端影视][detail] id=%s sources=%s" % (vod_id, len(play_sources)),
-        )
-        return {
-            "list": [
-                {
-                    "vod_id": vod_id,
-                    "vod_name": title,
-                    "vod_pic": poster,
-                    "vod_content": description,
-                    "vod_play_sources": play_sources,
-                }
-            ]
-        }
-    except Exception as e:
-        await OmniBox.log("error", "[低端影视][detail] %s" % e)
-        return {"list": []}
-
-
-async def play(params, context):
-    raw = str(params.get("playId") or params.get("id") or "").strip()
-    parts = raw.split(":")
-    if len(parts) != 3 or not all(p.isdigit() for p in parts):
-        return {"urls": [], "parse": 0, "header": {}}
-    try:
-        source = await _get("/play/{}/{}/{}.html".format(*parts))
-        raw_json = _match(source, r"var\s+player_aaaa\s*=\s*(\{.*?\})\s*;?\s*</script>")
-        if not raw_json:
-            return {"urls": [], "parse": 0, "header": {}}
-        player = json.loads(raw_json)
-        url = player.get("url") or ""
-        encryption = int(player.get("encrypt") or 0)
-        if encryption == 1:
-            url = unquote(url)
-        elif encryption == 2:
-            url = base64.b64decode(url).decode("utf-8")
-        if not re.match(r"^https?://\S+$", url, re.I):
-            return {"urls": [], "parse": 0, "header": {}}
-        direct = bool(re.search(r"\.(?:m3u8|mp4)(?:[?#]|$)", url, re.I))
-        await OmniBox.log("info", "[低端影视][play] direct=%s url=%s" % (direct, url[:80]))
-        return {
-            "urls": [{"name": "默认线路", "url": url}],
-            "parse": 0 if direct else 1,
-            "header": {
-                "User-Agent": UA,
-                "Referer": HOST + "/",
-            },
-        }
-    except Exception as e:
-        await OmniBox.log("error", "[低端影视][play] %s" % e)
-        return {"urls": [], "parse": 0, "header": {}}
-
-
-run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
