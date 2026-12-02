@@ -1,9 +1,6 @@
 // @name 91AV资源
-// @version 1.0.4
+// @version 1.0.5
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%F0%9F%94%9E91AV%E8%B5%84%E6%BA%90.js
-/**
- * OmniBox 采集站直接爬虫脚本
-
 const OmniBox = require("omnibox_sdk");
 
 // ==================== 配置区域 ====================
