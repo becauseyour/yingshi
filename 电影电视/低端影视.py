@@ -1,25 +1,23 @@
 # -*- coding: utf-8 -*-
 # @name 低端影视
-# @version 2.0.0
+# @version 2.0.1
 # @description 低端影视（OmniBox）：基于新站公开 REST API（ddys.cloud / ddys.io / ddys.fyi /api/v1），支持分类筛选、搜索、详情、多线路 m3u8 直链播放
-# @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/低端影视.py
+# @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/%E4%BD%8E%E7%AB%AF%E5%BD%B1%E8%A7%86.py
 
 from spider_runner import OmniBox, run
 
-# 公开 API 基址（优先环境变量，否则按顺序尝试）
 API_BASES = [
     "https://ddys.cloud/api/v1",
     "https://ddys.io/api/v1",
     "https://ddys.fyi/api/v1",
 ]
-API_BASE = None  # 运行时选定
+API_BASE = None
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 
-# 默认分类（API /types 也会动态获取）
 DEFAULT_CLASSES = [
     {"type_id": "movie", "type_name": "电影"},
     {"type_id": "series", "type_name": "剧集"},
@@ -29,7 +27,6 @@ DEFAULT_CLASSES = [
 
 
 async def _request(path, params=None):
-    """请求 API，自动切换可用基址"""
     global API_BASE
     bases = [API_BASE] if API_BASE else API_BASES
     last_err = None
@@ -78,19 +75,18 @@ def _format_list(items):
         slug = it.get("slug") or ""
         if not slug:
             continue
-        out.append(
-            {
-                "vod_id": slug,
-                "vod_name": it.get("title") or "",
-                "vod_pic": it.get("poster") or "",
-                "vod_remarks": f"{it.get('year') or ''} {it.get('rating') or ''}".strip(),
-                "vod_year": str(it.get("year") or ""),
-            }
-        )
+        out.append({
+            "vod_id": slug,
+            "vod_name": it.get("title") or "",
+            "vod_pic": it.get("poster") or "",
+            "vod_year": str(it.get("year") or ""),
+            "vod_remarks": it.get("type") or "",
+            "vod_area": it.get("region") or "",
+        })
     return out
 
 
-async def home():
+async def home(params, context):
     try:
         types_data = await _request("/types")
         classes = [
@@ -103,7 +99,6 @@ async def home():
     except Exception:
         classes = DEFAULT_CLASSES
 
-    # 首页给一些热门
     list_ = []
     try:
         hot = await _request("/hot")
@@ -114,142 +109,145 @@ async def home():
     return {"class": classes, "list": list_, "filters": {}}
 
 
-async def category(extend):
-    extend = extend or {}
-    tid = str(extend.get("type_id") or extend.get("tid") or "movie")
-    page = _page(extend.get("page") or extend.get("pg"))
+async def category(params, context):
+    params = params or {}
+    tid = str(params.get("categoryId") or params.get("type_id") or params.get("tid") or "movie")
+    page = _page(params.get("page") or params.get("pg"))
     per_page = 20
 
-    params = {
+    req = {
         "type": tid,
         "page": page,
         "per_page": per_page,
-        "sort": extend.get("sort") or "latest",
+        "sort": params.get("sort") or "latest",
     }
-    # 可选筛选
     for k in ("genre", "region", "year"):
-        v = extend.get(k)
+        v = params.get(k)
         if v:
-            params[k] = v
+            req[k] = v
 
-    data = await _request("/movies", params)
-    items = data.get("data") or []
-    meta = data.get("meta") or {}
+    try:
+        data = await _request("/movies", req)
+        items = data.get("data") or []
+        meta = data.get("meta") or {}
+        return {
+            "list": _format_list(items),
+            "page": meta.get("page") or page,
+            "pagecount": meta.get("total_pages") or 1,
+            "total": meta.get("total") or len(items),
+        }
+    except Exception as e:
+        await OmniBox.log("error", f"[category] {e}")
+        return {"list": [], "page": page, "pagecount": 0, "total": 0}
 
-    return {
-        "list": _format_list(items),
-        "page": meta.get("page") or page,
-        "pagecount": meta.get("total_pages") or 1,
-        "total": meta.get("total") or len(items),
-    }
 
-
-async def search(extend):
-    extend = extend or {}
-    wd = (extend.get("wd") or extend.get("keyword") or "").strip()
-    page = _page(extend.get("page") or extend.get("pg"))
+async def search(params, context):
+    params = params or {}
+    wd = (params.get("keyword") or params.get("wd") or "").strip()
+    page = _page(params.get("page") or params.get("pg"))
     if not wd:
         return {"list": [], "page": page, "pagecount": 1, "total": 0}
 
-    data = await _request("/search", {"q": wd, "type": "movie", "page": page, "per_page": 20})
-    items = data.get("data") or []
-    meta = data.get("meta") or {}
+    try:
+        data = await _request("/search", {"q": wd, "type": "movie", "page": page, "per_page": 20})
+        items = data.get("data") or []
+        meta = data.get("meta") or {}
+        return {
+            "list": _format_list(items),
+            "page": meta.get("page") or page,
+            "pagecount": meta.get("total_pages") or 1,
+            "total": meta.get("total") or len(items),
+        }
+    except Exception as e:
+        await OmniBox.log("error", f"[search] {e}")
+        return {"list": [], "page": page, "pagecount": 0, "total": 0}
 
-    return {
-        "list": _format_list(items),
-        "page": meta.get("page") or page,
-        "pagecount": meta.get("total_pages") or 1,
-        "total": meta.get("total") or len(items),
-    }
 
-
-async def detail(extend):
-    extend = extend or {}
-    slug = str(extend.get("vod_id") or extend.get("id") or "").strip()
+async def detail(params, context):
+    params = params or {}
+    slug = str(params.get("videoId") or params.get("vod_id") or params.get("id") or "").strip()
     if not slug:
-        return {"vod_play_sources": []}
+        return {"list": []}
 
-    info = await _request(f"/movies/{slug}")
-    d = info.get("data") or {}
+    try:
+        info = await _request(f"/movies/{slug}")
+        d = info.get("data") or {}
 
-    sources_data = await _request(f"/movies/{slug}/sources")
-    src = sources_data.get("data") or {}
-    online = src.get("online") or []
+        sources_data = await _request(f"/movies/{slug}/sources")
+        src = sources_data.get("data") or {}
+        online = src.get("online") or []
 
-    # 构建播放源
-    play_from = []
-    play_url = []
-    for i, s in enumerate(online, 1):
-        name = s.get("name") or f"线路{i}"
-        url = s.get("url") or ""
-        if url:
-            play_from.append(name)
-            play_url.append(f"{name}${url}")
+        episodes = []
+        for i, s in enumerate(online, 1):
+            name = s.get("name") or f"线路{i}"
+            url = s.get("url") or ""
+            if url:
+                episodes.append({"name": name, "playId": url})
 
-    # 也把下载源作为可选线路（网盘链接）
-    downloads = src.get("download") or []
-    for i, s in enumerate(downloads, 1):
-        name = s.get("name") or s.get("download_type") or f"下载{i}"
-        url = s.get("url") or ""
-        if url:
-            play_from.append(name)
-            play_url.append(f"{name}${url}")
+        # 下载源也作为可选集
+        downloads = src.get("download") or []
+        for i, s in enumerate(downloads, 1):
+            name = s.get("name") or s.get("download_type") or f"下载{i}"
+            url = s.get("url") or ""
+            if url:
+                episodes.append({"name": name, "playId": url})
 
-    return {
-        "vod_id": slug,
-        "vod_name": d.get("title") or "",
-        "vod_pic": d.get("poster") or "",
-        "vod_year": str(d.get("year") or ""),
-        "vod_area": d.get("region") or "",
-        "vod_actor": ", ".join(d.get("actors") or []),
-        "vod_director": ", ".join(d.get("director") or []) if isinstance(d.get("director"), list) else (d.get("director") or ""),
-        "vod_content": d.get("intro") or "",
-        "vod_remarks": f"{d.get('rating') or ''} {d.get('type') or ''}".strip(),
-        "vod_play_from": "$$$".join(play_from) if play_from else "默认",
-        "vod_play_url": "$$$".join(play_url) if play_url else "",
-        "vod_play_sources": [
-            {"name": n, "url": u.split("$", 1)[-1]} for n, u in zip(play_from, play_url)
-        ],
-    }
+        if not episodes:
+            episodes = [{"name": "正片", "playId": slug}]
+
+        vod = {
+            "vod_id": slug,
+            "vod_name": d.get("title") or "",
+            "vod_pic": d.get("poster") or "",
+            "vod_year": str(d.get("year") or ""),
+            "vod_area": d.get("region") or "",
+            "vod_actor": ", ".join(d.get("actors") or []),
+            "vod_director": ", ".join(d.get("director") or []) if isinstance(d.get("director"), list) else (d.get("director") or ""),
+            "vod_content": d.get("intro") or "",
+            "vod_remarks": f"{d.get('rating') or ''} {d.get('type') or ''}".strip(),
+            "vod_play_sources": [{"name": "在线", "episodes": episodes}],
+        }
+        return {"list": [vod]}
+    except Exception as e:
+        await OmniBox.log("error", f"[detail] {e}")
+        return {"list": []}
 
 
-async def play(extend):
-    extend = extend or {}
-    # 优先从 flag/url 或直接 url
-    url = extend.get("url") or ""
-    if not url and extend.get("flag"):
-        # 兼容某些调用方式
-        url = extend.get("flag")
-    if not url:
-        # 如果只给了 vod_id，尝试取第一条在线源
-        slug = extend.get("vod_id") or ""
-        if slug:
-            try:
-                src = await _request(f"/movies/{slug}/sources")
-                online = (src.get("data") or {}).get("online") or []
-                if online:
-                    url = online[0].get("url") or ""
-            except Exception:
-                pass
+async def play(params, context):
+    params = params or {}
+    raw = str(params.get("playId") or "").strip()
+    flag = str(params.get("flag") or "play")
 
-    if not url:
-        return {"urls": [], "parse": 0}
+    if not raw:
+        return {"urls": [], "flag": flag, "header": {}, "parse": 0}
 
-    # m3u8 直链
+    # playId 是直链则直接返回，否则当 slug 取第一条源
+    url = raw
+    if not raw.startswith("http"):
+        try:
+            src = await _request(f"/movies/{raw}/sources")
+            online = (src.get("data") or {}).get("online") or []
+            if online:
+                url = online[0].get("url") or ""
+        except Exception:
+            url = ""
+
+    if not url or not url.startswith("http"):
+        return {"urls": [], "flag": flag, "header": {}, "parse": 0}
+
     return {
         "urls": [{"name": "播放", "url": url}],
+        "flag": flag,
         "parse": 0,
         "header": {"User-Agent": UA, "Referer": "https://ddys.cloud/"},
     }
 
 
 if __name__ == "__main__":
-    run(
-        {
-            "home": home,
-            "category": category,
-            "search": search,
-            "detail": detail,
-            "play": play,
-        }
-    )
+    run({
+        "home": home,
+        "category": category,
+        "search": search,
+        "detail": detail,
+        "play": play,
+    })
