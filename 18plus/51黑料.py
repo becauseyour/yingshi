@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 51黑料
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/51黑料.py
-# @description 51黑料（OmniBox）：黑料/吃瓜类站，dplayer 直链
+# @description 51黑料（OmniBox）：多域名探测 + article/dplayer 解析
 
 import json
 import re
@@ -13,12 +13,13 @@ from spider_runner import OmniBox, run
 HOSTS = [
     "https://jetyz1.gpffpmvp.cc",
     "https://jetyz1.wqbxlomb.cc",
+    "https://x91hl.cc",
 ]
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 )
-CATS = [
+FALLBACK_CATS = [
     ("jinriheiliao", "今日黑料"),
     ("wanghongheiliao", "明星网红"),
     ("shenghuoheiliao", "素人私拍"),
@@ -35,73 +36,154 @@ CATS = [
     ("zhutidasai", "主题大赛"),
 ]
 
-_host = ""
+_site = ""
+_headers = {}
 
 
-async def _req(url, referer=""):
-    headers = {
+def _base_headers(host=""):
+    h = {
         "User-Agent": UA,
-        "Referer": referer or (url.rsplit("/", 1)[0] + "/"),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "zh-CN,zh;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Connection": "keep-alive",
     }
+    if host:
+        h["Referer"] = host.rstrip("/") + "/"
+        h["Origin"] = host.rstrip("/")
+    return h
+
+
+async def _http(url, host_hint=""):
+    headers = _headers or _base_headers(host_hint)
     try:
-        res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 15})
+        res = await OmniBox.request(
+            url, {"method": "GET", "headers": headers, "timeout": 15}
+        )
         body = res.get("body") or ""
         if isinstance(body, bytes):
             body = body.decode("utf-8", "ignore")
+        body = str(body)
         status = int(res.get("statusCode") or 0)
-        final = res.get("url") or url
-        if status and status >= 400:
-            return "", final
-        return str(body), final
-    except Exception:
-        return "", url
+        final = (res.get("url") or url or "").strip()
+        return status, body, final
+    except Exception as e:
+        await OmniBox.log("warn", "[http] %s %s" % (url, e))
+        return 0, "", url
 
 
-async def _host():
-    global _host
-    if _host:
-        return _host
+async def _ensure_host():
+    global _site, _headers
+    if _site:
+        return _site
     for h in HOSTS:
-        body, final = await _req(h + "/")
-        if body and "/archives/" in body:
-            m = re.match(r"(https?://[^/]+)", final or h)
-            _host = (m.group(1) if m else h).rstrip("/")
-            return _host
-    _host = HOSTS[0]
-    return _host
+        try:
+            status, body, final = await _http(h + "/", h)
+            ok = len(body) > 2000 and ("/archives/" in body or "<article" in body)
+            if ok:
+                m = re.match(r"(https?://[^/?#]+)", final or h)
+                _site = (m.group(1) if m else h).rstrip("/")
+                _headers = _base_headers(_site)
+                await OmniBox.log(
+                    "info",
+                    "[init] host=%s size=%s status=%s" % (_site, len(body), status),
+                )
+                return _site
+        except Exception as e:
+            await OmniBox.log("warn", "[init] skip %s: %s" % (h, e))
+    _site = HOSTS[0]
+    _headers = _base_headers(_site)
+    await OmniBox.log("info", "[init] fallback %s" % _site)
+    return _site
 
 
 def _clean(text):
     if not text:
         return ""
     text = re.sub(r"<[^>]+>", "", str(text))
-    return text.replace("&amp;", "&").replace("&quot;", '"').replace("&#39;", "'").strip()
+    text = (
+        text.replace("&", "&")
+        .replace(""", '"')
+        .replace("&#39;", "'")
+        .replace("<", "<")
+        .replace(">", ">")
+        .replace("&raquo;", "")
+    )
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _parse_cats(html):
+    classes, seen = [], set()
+    for href, name in re.findall(
+        r'href="(/category/([^/"]+)/)"[^>]*>([^<]{2,30})</a>',
+        html or "",
+    ):
+        slug = href.strip("/").split("/")[-1]
+        name = name.strip()
+        if not slug or not name or slug in seen:
+            continue
+        if name in ("首页", "分类", "更多"):
+            continue
+        seen.add(slug)
+        classes.append({"type_id": slug, "type_name": name})
+    if not classes:
+        classes = [{"type_id": t, "type_name": n} for t, n in FALLBACK_CATS]
+    return classes
 
 
 def _cards(html):
     out, seen = [], set()
     if not html:
         return out
-    for m in re.finditer(r"<article[^>]*>(.*?)</article>", html, re.S | re.I):
-        inner = m.group(1)
-        am = re.search(r'href="(?:https?://[^"/]+)?/archives/(\d+)/"', inner)
+    articles = re.findall(r"<article[\s\S]*?</article>", html, re.I)
+    chunks = articles if articles else []
+    if not chunks:
+        for m in re.finditer(
+            r'<a[^>]+href="(?:https?://[^"/]+)?(/archives/\d+/)"[^>]*>([\s\S]{0,800}?)</a>',
+            html,
+            re.I,
+        ):
+            chunks.append(m.group(0))
+    for art in chunks:
+        am = re.search(r'href="(?:https?://[^"/]+)?/archives/(\d+)/?"', art)
         if not am:
             continue
         vid = am.group(1)
         if vid in seen:
             continue
-        tm = re.search(r'alt="([^"]*)"', inner)
-        title = _clean(tm.group(1)) if tm else ""
+        title = ""
+        for pat in [
+            r'alt="([^"]{4,200})"',
+            r"<h[123][^>]*>([\s\S]*?)</h[123]>",
+            r'title="([^"]{4,200})"',
+            r'class="[^"]*(?:entry-title|post-title)[^"]*"[^>]*>([\s\S]*?)</',
+        ]:
+            tm = re.search(pat, art, re.I)
+            if tm:
+                title = _clean(tm.group(1))
+                if title and "主屏幕" not in title and "RSS" not in title:
+                    break
+                title = ""
         if not title:
             continue
         seen.add(vid)
-        pm = re.search(r'z-image-loader-url="([^"]+)"', inner)
-        pic = pm.group(1).strip() if pm else ""
+        pic = ""
+        for pat in [
+            r'z-image-loader-url="([^"]+)"',
+            r"loadBannerDirect\('([^']+)'",
+            r"loadImage\('([^']+)'",
+            r'(https?://[^"\'\s)]+\.(?:jpg|jpeg|png|webp)[^"\'\s)]*)',
+        ]:
+            pm = re.search(pat, art, re.I)
+            if pm:
+                cand = pm.group(1).strip()
+                if cand and "logo" not in cand.lower() and ".svg" not in cand:
+                    pic = cand
+                    break
+        if pic.startswith("//"):
+            pic = "https:" + pic
         out.append({
             "vod_id": vid,
-            "vod_name": title,
+            "vod_name": title[:120],
             "vod_pic": pic,
             "vod_remarks": "",
         })
@@ -112,16 +194,11 @@ def _players(html):
     players = []
     if not html:
         return players
-    for m in re.finditer(r'<div class="dplayer"[^>]*>', html, re.I):
-        tag = m.group(0)
-        tm = re.search(r'data-video_title="([^"]*)"', tag)
-        cm = re.search(r"data-config='([^']*)'", tag)
-        if not cm:
-            cm = re.search(r'data-config="([^"]*)"', tag)
-        if not cm:
-            continue
+    configs = re.findall(r"data-config\s*=\s*'([^']*)'", html)
+    configs += re.findall(r'data-config\s*=\s*"([^"]*)"', html)
+    for i, raw in enumerate(configs):
         try:
-            cfg = json.loads(cm.group(1).replace("\\/", "/").replace("&quot;", '"'))
+            cfg = json.loads(raw.replace("\\/", "/").replace(""", '"'))
         except Exception:
             continue
         video = cfg.get("video") if isinstance(cfg, dict) else None
@@ -130,56 +207,96 @@ def _players(html):
         url = str(video.get("url") or "").strip()
         if not url:
             continue
-        title = _clean(tm.group(1)) if tm else ""
-        players.append((title, url))
+        players.append(("P%d" % (i + 1), url))
+    if not players:
+        for m in re.finditer(
+            r'https?://[^"\'\s<>\\]+\.m3u8[^"\'\s<>\\]*',
+            html.replace("\\/", "/"),
+        ):
+            players.append(("正片", m.group(0)))
+            break
     return players
 
 
 async def home(params, context):
-    host = await _host()
-    classes = [{"type_id": tid, "type_name": name} for tid, name in CATS]
-    body, _ = await _req(host + "/")
-    items = _cards(body)[:30]
-    return {"class": classes, "list": items, "filters": {}}
+    try:
+        host = await _ensure_host()
+        status, body, _ = await _http(host + "/", host)
+        classes = _parse_cats(body)
+        items = _cards(body)[:30]
+        await OmniBox.log(
+            "info",
+            "[home] host=%s status=%s size=%s cards=%s cats=%s"
+            % (host, status, len(body), len(items), len(classes)),
+        )
+        return {"class": classes, "list": items, "filters": {}}
+    except Exception as e:
+        await OmniBox.log("error", "[home] %s" % e)
+        return {
+            "class": [{"type_id": t, "type_name": n} for t, n in FALLBACK_CATS],
+            "list": [],
+            "filters": {},
+        }
 
 
 async def category(params, context):
     p = params or {}
-    tid = str(p.get("categoryId") or p.get("tid") or "").strip()
+    tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "").strip()
     try:
         page = max(1, int(p.get("page") or 1))
     except Exception:
         page = 1
-    host = await _host()
-    if not tid:
-        path = "/" if page <= 1 else "/page/%d/" % page
-    else:
-        path = "/category/%s/" % tid if page <= 1 else "/category/%s/%d/" % (tid, page)
-    body, _ = await _req(host + path)
-    items = _cards(body)
-    return {
-        "list": items,
-        "page": page,
-        "pagecount": page + (1 if len(items) >= 15 else 0),
-        "total": len(items),
-    }
+    try:
+        host = await _ensure_host()
+        if tid.startswith("/category/"):
+            slug = tid.strip("/").split("/")[-1]
+        else:
+            slug = tid
+        if not slug:
+            path = "/" if page <= 1 else "/page/%d/" % page
+        else:
+            path = (
+                "/category/%s/" % slug
+                if page <= 1
+                else "/category/%s/%d/" % (slug, page)
+            )
+        status, body, _ = await _http(host + path, host)
+        items = _cards(body)
+        await OmniBox.log(
+            "info",
+            "[category] %s page=%s status=%s cards=%s"
+            % (path, page, status, len(items)),
+        )
+        return {
+            "list": items,
+            "page": page,
+            "pagecount": page + (1 if len(items) >= 12 else 0),
+            "total": len(items),
+        }
+    except Exception as e:
+        await OmniBox.log("error", "[category] %s" % e)
+        return {"list": [], "page": page, "pagecount": 0, "total": 0}
 
 
 async def search(params, context):
     p = params or {}
-    key = str(p.get("keyword") or "").strip()
+    key = str(p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
     try:
         page = max(1, int(p.get("page") or 1))
     except Exception:
         page = 1
     if not key:
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
-    host = await _host()
-    kw = quote(key)
-    path = "/search/%s/" % kw if page <= 1 else "/search/%s/%d/" % (kw, page)
-    body, _ = await _req(host + path)
-    items = _cards(body)
-    return {"list": items, "page": page, "pagecount": 1, "total": len(items)}
+    try:
+        host = await _ensure_host()
+        kw = quote(key)
+        path = "/search/%s/" % kw if page <= 1 else "/search/%s/%d/" % (kw, page)
+        status, body, _ = await _http(host + path, host)
+        items = _cards(body)
+        return {"list": items, "page": page, "pagecount": 1, "total": len(items)}
+    except Exception as e:
+        await OmniBox.log("error", "[search] %s" % e)
+        return {"list": [], "page": page, "pagecount": 0, "total": 0}
 
 
 async def detail(params, context):
@@ -187,58 +304,94 @@ async def detail(params, context):
     vid = str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
     if vid.startswith("vod/"):
         vid = vid[4:]
+    if vid.startswith("/archives/"):
+        m = re.search(r"/archives/(\d+)", vid)
+        vid = m.group(1) if m else vid
     if not vid:
         return {"list": []}
-    host = await _host()
-    body, _ = await _req("%s/archives/%s/" % (host, vid), host + "/")
-    if not body:
-        return {"list": []}
-    title = ""
-    tm = re.search(r'"headline":\s*"([^"]+)"', body)
-    if tm:
-        title = _clean(tm.group(1))
-    if not title:
-        tm = re.search(r"<title>([^<]+)</title>", body, re.I)
+    try:
+        host = await _ensure_host()
+        status, body, _ = await _http("%s/archives/%s/" % (host, vid), host)
+        if not body:
+            return {"list": []}
+        title = ""
+        tm = re.search(r'"headline":\s*"([^"]+)"', body)
         if tm:
-            title = _clean(tm.group(1)).split(" - ")[0].strip()
-    pic = ""
-    pm = re.search(r'<meta itemprop="image" content="([^"]+)"', body)
-    if pm:
-        pic = pm.group(1).strip()
-    players = _players(body)
-    episodes = []
-    for i, (ptitle, purl) in enumerate(players):
-        name = ptitle or ("P%d" % (i + 1) if len(players) > 1 else "正片")
-        episodes.append({"name": name, "playId": purl})
-    if not episodes:
-        episodes.append({"name": "正片", "playId": "%s/archives/%s/" % (host, vid)})
-    return {
-        "list": [{
-            "vod_id": vid,
-            "vod_name": title or vid,
-            "vod_pic": pic,
-            "vod_remarks": "",
-            "vod_play_sources": [{"name": "51黑料", "episodes": episodes}],
-        }]
-    }
+            title = _clean(tm.group(1))
+        if not title:
+            tm = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", body, re.I)
+            if tm:
+                title = _clean(tm.group(1))
+        if not title:
+            tm = re.search(r"<title>([^<]+)</title>", body, re.I)
+            if tm:
+                title = _clean(tm.group(1)).split(" - ")[0].split(" | ")[0]
+        pic = ""
+        for pat in [
+            r'<meta itemprop="image" content="([^"]+)"',
+            r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"',
+            r'z-image-loader-url="([^"]+)"',
+        ]:
+            pm = re.search(pat, body, re.I)
+            if pm:
+                pic = pm.group(1).strip()
+                break
+        players = _players(body)
+        episodes = []
+        for i, (name, url) in enumerate(players):
+            episodes.append({"name": name or ("P%d" % (i + 1)), "playId": url})
+        if not episodes:
+            episodes.append({
+                "name": "正片",
+                "playId": "%s/archives/%s/" % (host, vid),
+            })
+        return {
+            "list": [{
+                "vod_id": vid,
+                "vod_name": title or vid,
+                "vod_pic": pic,
+                "vod_remarks": "",
+                "vod_play_sources": [{"name": "51黑料", "episodes": episodes}],
+            }]
+        }
+    except Exception as e:
+        await OmniBox.log("error", "[detail] %s" % e)
+        return {"list": []}
 
 
 async def play(params, context):
     p = params or {}
-    pid = str(p.get("playId") or p.get("id") or "").strip()
-    host = await _host()
-    headers = {"User-Agent": UA, "Referer": host + "/", "Origin": host}
+    pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
+    host = _site or HOSTS[0]
+    headers = {
+        "User-Agent": UA,
+        "Referer": host.rstrip("/") + "/",
+        "Origin": host.rstrip("/"),
+    }
     if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
         return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
-    if "/archives/" in pid:
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
     if re.match(r"^\d+$", pid):
-        body, _ = await _req("%s/archives/%s/" % (host, pid), host + "/")
-        players = _players(body)
-        if players:
-            return {"urls": [{"name": "播放", "url": players[0][1]}], "parse": 0, "header": headers}
-    return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
+        try:
+            status, body, _ = await _http("%s/archives/%s/" % (host, pid), host)
+            players = _players(body)
+            if players:
+                return {
+                    "urls": [{"name": "播放", "url": players[0][1]}],
+                    "parse": 0,
+                    "header": headers,
+                }
+        except Exception:
+            pass
+    if pid.startswith("http"):
+        return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
+    return {"urls": [], "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":
-    run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
+    run({
+        "home": home,
+        "category": category,
+        "detail": detail,
+        "search": search,
+        "play": play,
+    })
