@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 # @name 51黑料
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/51黑料.py
 # @description 51黑料（OmniBox）：多域名探测 + article/dplayer 解析
 
 import json
 import re
 from urllib.parse import quote
+from html import unescape
 
 from spider_runner import OmniBox, run
 
@@ -43,7 +44,7 @@ _headers = {}
 def _base_headers(host=""):
     h = {
         "User-Agent": UA,
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         "Connection": "keep-alive",
     }
@@ -99,15 +100,8 @@ async def _ensure_host():
 def _clean(text):
     if not text:
         return ""
-    text = re.sub(r"<[^>]+>", "", str(text))
-    text = (
-        text.replace("&", "&")
-        .replace(""", '"')
-        .replace("&#39;", "'")
-        .replace("<", "<")
-        .replace(">", ">")
-        .replace("&raquo;", "")
-    )
+    text = unescape(str(text))
+    text = re.sub(r"<[^>]+>", "", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -155,7 +149,6 @@ def _cards(html):
             r'alt="([^"]{4,200})"',
             r"<h[123][^>]*>([\s\S]*?)</h[123]>",
             r'title="([^"]{4,200})"',
-            r'class="[^"]*(?:entry-title|post-title)[^"]*"[^>]*>([\s\S]*?)</',
         ]:
             tm = re.search(pat, art, re.I)
             if tm:
@@ -198,7 +191,8 @@ def _players(html):
     configs += re.findall(r'data-config\s*=\s*"([^"]*)"', html)
     for i, raw in enumerate(configs):
         try:
-            cfg = json.loads(raw.replace("\\/", "/").replace(""", '"'))
+            raw2 = raw.replace("\\/", "/")
+            cfg = json.loads(raw2)
         except Exception:
             continue
         video = cfg.get("video") if isinstance(cfg, dict) else None
@@ -213,7 +207,7 @@ def _players(html):
             r'https?://[^"\'\s<>\\]+\.m3u8[^"\'\s<>\\]*',
             html.replace("\\/", "/"),
         ):
-            players.append(("正片", m.group(0)))
+            players.append(("play", m.group(0)))
             break
     return players
 
@@ -342,7 +336,7 @@ async def detail(params, context):
             episodes.append({"name": name or ("P%d" % (i + 1)), "playId": url})
         if not episodes:
             episodes.append({
-                "name": "正片",
+                "name": "play",
                 "playId": "%s/archives/%s/" % (host, vid),
             })
         return {
@@ -369,21 +363,21 @@ async def play(params, context):
         "Origin": host.rstrip("/"),
     }
     if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
+        return {"urls": [{"name": "play", "url": pid}], "parse": 0, "header": headers}
     if re.match(r"^\d+$", pid):
         try:
             status, body, _ = await _http("%s/archives/%s/" % (host, pid), host)
             players = _players(body)
             if players:
                 return {
-                    "urls": [{"name": "播放", "url": players[0][1]}],
+                    "urls": [{"name": "play", "url": players[0][1]}],
                     "parse": 0,
                     "header": headers,
                 }
         except Exception:
             pass
     if pid.startswith("http"):
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
+        return {"urls": [{"name": "play", "url": pid}], "parse": 1, "header": headers}
     return {"urls": [], "parse": 0, "header": headers}
 
 
