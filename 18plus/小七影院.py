@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 小七影院
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/小七影院.py
 # @description 小七影院（原蝴蝶影院 OmniBox 18plus）：导航自动寻站 + 分类筛选 + m3u8 直链
 
@@ -17,10 +17,19 @@ NAV_URLS = [
     "https://x99dh.lat",
     "https://x99dh.cc",
     "https://x99dh.one",
+    "https://x99dh.com",
+    "https://x99dh.top",
+    "https://x99dh.vip",
 ]
 DEFAULT_HOST = "https://ptt01.com"
 HOST_CANDIDATES = [
     "https://ptt01.com",
+    "https://www.ptt01.com",
+    "https://m.ptt01.com",
+    "https://ptt01.cc",
+    "https://ptt01.net",
+    "https://ptt01.me",
+    "https://ptt01.xyz",
 ]
 TARGET_NAMES = ("三级片资源", "稀缺资源")
 UA = (
@@ -93,13 +102,18 @@ async def _discover_host():
                 continue
     for h in HOST_CANDIDATES + [DEFAULT_HOST]:
         status, body, final = await _http(h + "/")
-        if body and len(body) > 3000 and ("/p/" in body or re.search(r'href=["\']/(\d+)["\']', body)):
+        if not body or len(body) < 3000:
+            continue
+        low = body.lower()
+        if "redirecting" in low or "parklogic" in low or "domain is for sale" in low:
+            continue
+        if "/p/" in body or re.search(r'href=["\']/(\d+)["\']', body):
             m = re.match(r"(https?://[^/?#]+)", final or h)
             _site = (m.group(1) if m else h).rstrip("/")
             await OmniBox.log("info", "[init] probe host=%s" % _site)
             return _site
     _site = DEFAULT_HOST
-    await OmniBox.log("warn", "[init] fallback %s (may be unreachable)" % _site)
+    await OmniBox.log("warn", "[init] no live host; fallback %s" % _site)
     return _site
 
 
