@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 小七影院
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/小七影院.py
 # @description 小七影院（原蝴蝶影院 OmniBox 18plus）：导航自动寻站 + 分类筛选 + m3u8 直链
 
 import json
+import os
 import re
 import base64
 from urllib.parse import quote, urlparse, unquote
@@ -22,6 +23,7 @@ NAV_URLS = [
     "https://x99dh.vip",
 ]
 DEFAULT_HOST = "https://ptt01.com"
+# 本地可用时可用环境变量强制主站，例如 SITE_HOST=https://ptt01.com
 HOST_CANDIDATES = [
     "https://ptt01.com",
     "https://www.ptt01.com",
@@ -71,6 +73,11 @@ async def _http(url, referer=""):
 async def _discover_host():
     global _site
     if _site:
+        return _site
+    env_host = (os.environ.get("SITE_HOST") or os.environ.get("WEB_SITE") or "").strip().rstrip("/")
+    if env_host.startswith("http"):
+        _site = env_host
+        await OmniBox.log("info", "[init] env SITE_HOST=%s" % _site)
         return _site
     for nav in NAV_URLS:
         status, html, _ = await _http(nav + "/")
