@@ -1,0 +1,219 @@
+# -*- coding: utf-8 -*-
+# @name 718吃瓜
+# @version 1.0.0
+# @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/718吃瓜.py
+# @description 718吃瓜（OmniBox）：HTML 文章解析 + m3u8 直链
+
+import json
+import re
+from urllib.parse import quote
+
+from spider_runner import OmniBox, run
+
+HOST = "https://www.718yule.com"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+)
+PAGE_SIZE = 20
+
+CLASSES = [
+    {"type_id": "home_feed", "type_name": "吃瓜首页"},
+    {"type_id": "daily-gossip", "type_name": "每日吃瓜"},
+    {"type_id": "top-stories", "type_name": "热门吃瓜"},
+    {"type_id": "contrast-reveal", "type_name": "反差曝光"},
+    {"type_id": "week-top", "type_name": "吃瓜TOP"},
+    {"type_id": "sexbook", "type_name": "网黄合集"},
+    {"type_id": "AINSFW", "type_name": "AI短剧"},
+    {"type_id": "internet-celebrities", "type_name": "抖音网红"},
+    {"type_id": "trending-news", "type_name": "社会热瓜"},
+    {"type_id": "fuli", "type_name": "福利姬"},
+    {"type_id": "celebrity-scandals", "type_name": "娱乐吃瓜"},
+]
+AD_KW = ("约炮", "成人直播", "交友", "同城", "兼职", "商务合作", "重金求稿", "变现", "高价收购", "吃瓜导航")
+
+
+async def _get(path, referer=None):
+    url = path if path.startswith("http") else (HOST + path)
+    headers = {
+        "User-Agent": UA,
+        "Referer": referer or (HOST + "/"),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    }
+    try:
+        res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 15})
+        body = res.get("body") or ""
+        if isinstance(body, bytes):
+            body = body.decode("utf-8", "ignore")
+        status = int(res.get("statusCode") or 0)
+        if status and status >= 400:
+            return ""
+        return str(body)
+    except Exception:
+        return ""
+
+
+def _clean(s):
+    if not s:
+        return ""
+    s = re.sub(r"<[^>]+>", "", s)
+    s = s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _parse_cards(html):
+    out, seen = [], set()
+    if not html:
+        return out
+    # skip ads
+    clean = re.sub(r"<aside[\s\S]*?</aside>", "", html, flags=re.I)
+    blocks = re.findall(r"<article[^>]*>([\s\S]*?)</article>", clean, re.I)
+    if not blocks:
+        blocks = re.findall(
+            r'<div[^>]+class=["\'][^"\']*post-card[^"\']*["\'][^>]*>([\s\S]*?</div>\s*</div>)',
+            clean, re.I,
+        )
+    for b in blocks:
+        if 'rel="sponsored' in b or "sticky" in b or "post-sticky" in b:
+            continue
+        m = re.search(r"/archives/(\d+)/?", b)
+        if not m:
+            continue
+        aid = m.group(1)
+        if aid in seen:
+            continue
+        tm = re.search(r"<h[234][^>]*>([\s\S]*?)</h[234]>", b, re.I)
+        name = _clean(tm.group(1)) if tm else ""
+        if not name:
+            name = "热点 " + aid
+        if any(k in name for k in AD_KW):
+            continue
+        pic = ""
+        pm = re.search(r"data-pic=['\"]([^'\"]+)['\"]", b, re.I)
+        if pm:
+            pic = pm.group(1).strip()
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            elif pic.startswith("/"):
+                pic = HOST + pic
+        seen.add(aid)
+        out.append({"vod_id": aid, "vod_name": name[:80], "vod_pic": pic, "vod_remarks": ""})
+    return out
+
+
+def _extract_streams(html):
+    if not html:
+        return []
+    clean = html.replace("\\/", "/")
+    seen, out = set(), []
+    for m in re.finditer(r'["\']url2?["\']\s*:\s*["\']([^"\']+\.m3u8[^"\']*)["\']', clean, re.I):
+        u = m.group(1).strip()
+        if u.startswith("//"):
+            u = "https:" + u
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    for m in re.finditer(r'["\'](https?://[^"\'\s]+\.m3u8[^"\'\s]*)["\']', clean, re.I):
+        u = m.group(1).strip()
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+async def home(params, context):
+    html = await _get("/")
+    items = _parse_cards(html)[:24]
+    await OmniBox.log("info", "[home] cards=%s" % len(items))
+    return {"class": CLASSES, "list": items, "filters": {}}
+
+
+async def category(params, context):
+    p = params or {}
+    tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "home_feed").strip()
+    try:
+        page = max(1, int(p.get("page") or 1))
+    except Exception:
+        page = 1
+    if tid in ("home_feed", "index", "home", ""):
+        path = ("/page/%d/" % page) if page > 1 else "/"
+    else:
+        path = ("/category/%s/%d/" % (tid, page)) if page > 1 else ("/category/%s/" % tid)
+    html = await _get(path)
+    items = _parse_cards(html)
+    return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= PAGE_SIZE else 0), "total": len(items)}
+
+
+async def search(params, context):
+    p = params or {}
+    key = str(p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
+    try:
+        page = max(1, int(p.get("page") or 1))
+    except Exception:
+        page = 1
+    if not key:
+        return {"list": [], "page": page, "pagecount": 1, "total": 0}
+    path = ("/search/%s/%d/" % (quote(key), page)) if page > 1 else ("/search/%s/" % quote(key))
+    html = await _get(path)
+    items = _parse_cards(html)
+    return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= PAGE_SIZE else 0), "total": len(items)}
+
+
+async def detail(params, context):
+    p = params or {}
+    aid = str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
+    m = re.search(r"(\d+)", aid)
+    if not m:
+        return {"list": []}
+    aid = m.group(1)
+    html = await _get("/archives/%s/" % aid)
+    if not html or len(html) < 1000 or "nofollow" in html.lower():
+        return {"list": []}
+    title = "热点 " + aid
+    tm = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", html, re.I)
+    if tm:
+        title = _clean(tm.group(1))
+    pic = ""
+    om = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
+    if om:
+        pic = om.group(1).strip()
+        if pic.startswith("//"):
+            pic = "https:" + pic
+    streams = _extract_streams(html)
+    episodes = []
+    for i, u in enumerate(streams):
+        nm = "正片" if len(streams) == 1 else ("片段 %02d" % (i + 1))
+        episodes.append({"name": nm, "playId": u})
+    if not episodes:
+        episodes.append({"name": "正片", "playId": "fetch@@" + aid})
+    return {
+        "list": [{
+            "vod_id": aid,
+            "vod_name": title[:80],
+            "vod_pic": pic,
+            "vod_remarks": "",
+            "vod_play_sources": [{"name": "718", "episodes": episodes}],
+        }]
+    }
+
+
+async def play(params, context):
+    p = params or {}
+    pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
+    headers = {"User-Agent": UA, "Referer": HOST + "/"}
+    if not pid:
+        return {"urls": [], "parse": 0, "header": headers}
+    if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
+        return {"urls": [{"name": "play", "url": pid}], "parse": 0, "header": headers}
+    if pid.startswith("fetch@@"):
+        aid = pid.split("@@", 1)[-1]
+        html = await _get("/archives/%s/" % aid)
+        streams = _extract_streams(html)
+        if streams:
+            return {"urls": [{"name": "play", "url": streams[0]}], "parse": 0, "header": headers}
+    return {"urls": [], "parse": 0, "header": headers}
+
+
+if __name__ == "__main__":
+    run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

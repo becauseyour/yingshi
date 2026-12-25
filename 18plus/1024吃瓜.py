@@ -121,6 +121,7 @@ def _extract_streams(html):
         return []
     clean = html.replace("\\/", "/")
     seen, out = set(), []
+    # video.url in config
     for m in re.finditer(r'"url"\s*:\s*"([^"]+\.m3u8[^"]*)"', clean, re.I):
         u = m.group(1).strip()
         if u.startswith("//"):
@@ -128,6 +129,7 @@ def _extract_streams(html):
         if u and u not in seen:
             seen.add(u)
             out.append(u)
+    # fallback quoted
     for m in re.finditer(r'["\'](https?://[^"\'\s]+\.m3u8[^"\'\s]*)["\']', clean, re.I):
         u = m.group(1).strip()
         if u not in seen:
