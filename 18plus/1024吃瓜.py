@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 1024吃瓜
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/1024吃瓜.py
 # @description 1024吃瓜（OmniBox）：HTML 卡片解析 + DPlayer m3u8 直链
 
@@ -10,7 +10,15 @@ from urllib.parse import quote, unquote
 
 from spider_runner import OmniBox, run
 
-HOST = "https://1024cg.com"
+# 官方最新入口（1024cg.com 从部分网络 403，优先可用镜像）
+HOSTS = [
+    "https://1024cg50.com",
+    "https://1024cg51.com",
+    "https://1024cg49.com",
+    "https://1024cgw.com",
+    "https://1024cg.com",
+]
+HOST = HOSTS[0]
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -37,31 +45,38 @@ AD_KW = ("重金求稿", "变现", "高价收购", "商务合作", "吃瓜导航
 
 
 async def _get(path, referer=None):
-    url = path if path.startswith("http") else (HOST + path)
-    headers = {
+    if path.startswith("http"):
+        candidates = [path]
+    else:
+        candidates = [h + path for h in HOSTS]
+    headers_base = {
         "User-Agent": UA,
-        "Referer": referer or (HOST + "/"),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9",
     }
-    try:
-        res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 15})
-        body = res.get("body") or ""
-        if isinstance(body, bytes):
-            body = body.decode("utf-8", "ignore")
-        status = int(res.get("statusCode") or 0)
-        if status and status >= 400:
-            return ""
-        return str(body)
-    except Exception:
-        return ""
+    for url in candidates:
+        headers = dict(headers_base)
+        headers["Referer"] = referer or (url.split("/archives/")[0] + "/") if "/archives/" in url else (url.rstrip("/") + "/")
+        try:
+            res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 12})
+            body = res.get("body") or ""
+            if isinstance(body, bytes):
+                body = body.decode("utf-8", "ignore")
+            status = int(res.get("statusCode") or 0)
+            if status and status >= 400:
+                continue
+            if body and len(body) > 200:
+                return str(body)
+        except Exception:
+            continue
+    return ""
 
 
 def _clean(s):
     if not s:
         return ""
     s = re.sub(r"<[^>]+>", "", s)
-    s = s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"')
+    s = s.replace("&", "&").replace("<", "<").replace(">", ">").replace(""", '"')
     return re.sub(r"\s+", " ", s).strip()
 
 
