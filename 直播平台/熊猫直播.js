@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 4.5.0
+// @version 4.6.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v4.5.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v4.6.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -17,7 +17,7 @@ const crypto = require("crypto");
 const OmniBox = require("omnibox_sdk");
 const runner = require("spider_runner");
 
-const BASE = "https://www.pandalive.co.kr";
+const BASE = "https://m.pandalive.co.kr";
 const API = "https://api.pandalive.co.kr";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
 
