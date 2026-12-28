@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.3.0
+# @version 1.3.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.py
 # @description PandaLive 直播源（OmniBox）：实时同步在线直播间；会话 Cookie 自动维护；play 取 PlayList.hls 多线路
 
 """
-熊猫直播 (PandaLive) — OmniBox v1.3.0
+熊猫直播 (PandaLive) — OmniBox v1.3.1
 
 站点: https://www.pandalive.co.kr
 列表: POST /v1/live
@@ -46,8 +46,6 @@ def _headers(extra=None):
         "Origin": BASE,
         "Referer": BASE + "/",
         "x-device-info": json.dumps(_x_device_info, separators=(",", ":")),
-        "Accept-Encoding": "identity",
-        "Connection": "close",
     }
     if _cookies:
         h["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
@@ -94,10 +92,6 @@ async def _ensure_token(force=False):
     if force:
         _cookies.clear()
     try:
-        await _request(BASE, {"method": "GET", "headers": _headers(), "timeout": 8})
-    except Exception:
-        pass
-    try:
         await _request(
             f"{API}/v1/member/app_token",
             {"method": "GET", "headers": _headers(), "timeout": 8},
@@ -105,6 +99,21 @@ async def _ensure_token(force=False):
     except Exception:
         pass
     _token_ready = True
+
+
+def _parse_json_body(res):
+    body = (res or {}).get("body")
+    if isinstance(body, dict):
+        return body
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", "ignore")
+    text = str(body or "").strip()
+    if text.startswith("{"):
+        try:
+            return json.loads(text)
+        except Exception:
+            return {}
+    return {}
 
 
 async def _list_live(page=1, page_size=40, order_by="user", only_new="N", _retry=True):
@@ -116,32 +125,46 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N", _retry
         page_size,
         offset,
     )
-    try:
-        res = await _request(
-            f"{API}/v1/live",
-            {
-                "method": "POST",
+    attempts = [
+        ("POST", f"{API}/v1/live", body),
+        ("POST", f"{API}/v1/live/index", body),
+        (
+            "GET",
+            "https://cache-api.pandalive.co.kr/v1/live/index?%s&viewerType=GUEST" % body,
+            None,
+        ),
+    ]
+    for method, url, payload in attempts:
+        try:
+            opts = {
+                "method": method,
                 "headers": _headers(
                     {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}
+                    if method == "POST"
+                    else None
                 ),
-                "body": body,
                 "timeout": 12,
-            },
-        )
-        _b = res.get("body") or ""
-        text = _b.decode("utf-8", "ignore") if isinstance(_b, bytes) else str(_b)
-        j = json.loads(text) if text.strip().startswith("{") else {}
-        if isinstance(j, dict) and isinstance(j.get("list"), list):
-            return j
-        # 会话失效时接口返回 400/空，刷新 Cookie 重试一次
-        if _retry:
-            await _ensure_token(force=True)
-            return await _list_live(page, page_size, order_by, only_new, _retry=False)
-    except Exception as e:
-        await OmniBox.log("warn", "[list] %s" % e)
-        if _retry:
-            await _ensure_token(force=True)
-            return await _list_live(page, page_size, order_by, only_new, _retry=False)
+            }
+            if payload is not None:
+                opts["body"] = payload
+            res = await _request(url, opts)
+            j = _parse_json_body(res)
+            if isinstance(j, dict) and isinstance(j.get("list"), list) and j["list"]:
+                if "cache-api" in url:
+                    # cache 接口含成人房（游客播不了），过滤掉
+                    j = dict(j)
+                    j["list"] = [it for it in j["list"] if not it.get("isAdult")]
+                return j
+            await OmniBox.log(
+                "warn",
+                "[list] %s status=%s list=%s"
+                % (url.split("/")[2], res.get("statusCode"), len((j or {}).get("list") or [])),
+            )
+        except Exception as e:
+            await OmniBox.log("warn", "[list] %s %s" % (url.split("/")[2], e))
+    if _retry:
+        await _ensure_token(force=True)
+        return await _list_live(page, page_size, order_by, only_new, _retry=False)
     return {"list": []}
 
 async def _list_aggregate(order_by="user", only_new="N"):
