@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 # @name 1024吃瓜
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/1024吃瓜.py
-# @description 1024吃瓜（OmniBox）：HTML 卡片解析 + DPlayer m3u8 直链
+# @description 1024吃瓜（OmniBox）：地址发布页解析线路域名 + PoW 验证 + HTML 卡片解析 + DPlayer m3u8 直链
 
+import hashlib
 import html as _html
 import json
 import re
@@ -11,15 +12,18 @@ from urllib.parse import quote, unquote
 
 from spider_runner import OmniBox, run
 
-# 官方最新入口（1024cg.com 从部分网络 403，优先可用镜像）
-HOSTS = [
+# 地址发布页（只做线路跳转，本身没有内容）；真实线路是随机子域名，域名会轮换
+LANDING_HOSTS = [
     "https://1024cg50.com",
     "https://1024cg51.com",
     "https://1024cg49.com",
     "https://1024cgw.com",
-    "https://1024cg.com",
 ]
-HOST = HOSTS[0]
+# 发布页解析失败时的兜底线路域名（2026-12-28 实测）
+FALLBACK_LINE_DOMAINS = ["qnfbcnaov.cc", "mxsgjcobl.cc"]
+HOST = "https://able." + FALLBACK_LINE_DOMAINS[0]
+_line_hosts = []
+_cookies = {}
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -45,33 +49,90 @@ CLASSES = [
 AD_KW = ("重金求稿", "变现", "高价收购", "商务合作", "吃瓜导航", "我要投稿", "关于我们", "求瓜")
 
 
+async def _request(url, headers):
+    res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 12})
+    body = res.get("body") or ""
+    if isinstance(body, bytes):
+        body = body.decode("utf-8", "ignore")
+    try:
+        status = int(res.get("statusCode") or 0)
+    except Exception:
+        status = 0
+    return status, str(body)
+
+
+def _solve_pow(body):
+    """站点 PoW 验证：找 n 使 sha256(c:n) 以 000 开头，拼验证 Cookie。"""
+    m = re.search(r'var c="([^"]+)",s="([^"]+)"', body)
+    cm = re.search(r'document\.cookie="([^"=]+)="\+s', body)
+    if not m or not cm:
+        return ""
+    c, s_val = m.group(1), m.group(2)
+    for n in range(5000000):
+        if hashlib.sha256(("%s:%s" % (c, n)).encode()).hexdigest().startswith("000"):
+            return "%s=%s.%s" % (cm.group(1), s_val, n)
+    return ""
+
+
+async def _resolve_hosts():
+    """从地址发布页解析当前线路域名，拼随机子域名线路。"""
+    global _line_hosts, HOST
+    if _line_hosts:
+        return _line_hosts
+    domains = []
+    headers = {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"}
+    for landing in LANDING_HOSTS:
+        try:
+            status, body = await _request(landing + "/", headers)
+        except Exception:
+            continue
+        if status and status >= 400:
+            continue
+        for d in re.findall(r'words\.random\(\)\s*\+\s*"\.([a-z0-9.-]+)"', body):
+            if d not in domains:
+                domains.append(d)
+        if domains:
+            break
+    if not domains:
+        domains = list(FALLBACK_LINE_DOMAINS)
+    _line_hosts = ["https://able." + d for d in domains]
+    HOST = _line_hosts[0]
+    return _line_hosts
+
+
 async def _get(path, referer=None):
     if path.startswith("http"):
         candidates = [path]
     else:
-        candidates = [h + path for h in HOSTS]
+        candidates = [h + path for h in await _resolve_hosts()]
     headers_base = {
         "User-Agent": UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh;q=0.9",
     }
     for url in candidates:
+        host = re.match(r"(https?://[^/]+)", url).group(1)
         headers = dict(headers_base)
-        headers["Referer"] = referer or (url.split("/archives/")[0] + "/") if "/archives/" in url else (url.rstrip("/") + "/")
+        headers["Referer"] = referer or (host + "/")
+        if _cookies.get(host):
+            headers["Cookie"] = _cookies[host]
         try:
-            res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 12})
-            body = res.get("body") or ""
-            if isinstance(body, bytes):
-                body = body.decode("utf-8", "ignore")
-            status = int(res.get("statusCode") or 0)
+            status, body = await _request(url, headers)
+            # PoW 验证页：解题后带 Cookie 重试一次
+            if status == 403 and "sha256" in body and "document.cookie" in body:
+                cookie = _solve_pow(body)
+                if cookie:
+                    _cookies[host] = cookie
+                    headers["Cookie"] = cookie
+                    status, body = await _request(url, headers)
             if status and status >= 400:
                 continue
-            if body and len(body) > 200:
-                return str(body)
+            # 只接受内容页（发布页/验证页没有 post-card 和 h1），否则换下一条线路
+            if body and len(body) > 200 and ("post-card" in body or "<h1" in body):
+                return body
         except Exception:
             continue
     return ""
-
 
 def _clean(s):
     if not s:
@@ -85,52 +146,46 @@ def _parse_cards(html):
     out, seen = [], set()
     if not html:
         return out
-    blocks = re.findall(
-        r'<div[^>]+class=["\'][^"\']*post-card[^"\']*["\'][^>]*>([\s\S]*?</div>\s*</div>)',
-        html, re.I,
-    )
-    if not blocks:
-        blocks = re.findall(
-            r'<a[^>]+href=["\'](?:https?://[^/]+)?/archives/(\d+)/?["\'][^>]*>([\s\S]*?)</a>',
-            html, re.I,
-        )
-        for m in blocks:
-            aid, inner = m[0], m[1]
-            if aid in seen:
-                continue
-            name = _clean(inner)[:60] or ("热点 " + aid)
-            if any(k in name for k in AD_KW):
-                continue
-            seen.add(aid)
-            out.append({"vod_id": aid, "vod_name": name, "vod_pic": "", "vod_remarks": ""})
-        return out
-    for b in blocks:
-        m = re.search(r'/archives/(\d+)/?', b)
-        if not m:
-            continue
-        aid = m.group(1)
+    # 当前主题结构：<a href="/archives/ID/"><div class="post-card" id="post-card-ID">…
+    # 标题在 h2.post-card-title，封面在 loadBanner('…') 里
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r'id="post-card-(\d+)"', html)]
+    for i, (pos, aid) in enumerate(starts):
         if aid in seen:
             continue
-        tm = re.search(r"<h[234][^>]*>([\s\S]*?)</h[234]>", b, re.I)
+        chunk = html[pos:starts[i + 1][0] if i + 1 < len(starts) else pos + 8000]
+        tm = re.search(r"<h[234][^>]*>([\s\S]*?)</h[234]>", chunk, re.I)
         name = _clean(tm.group(1)) if tm else ""
         if not name:
             name = "热点 " + aid
         if any(k in name for k in AD_KW):
             continue
         pic = ""
-        for attr in ("data-original", "data-src", "data-banner", "src"):
-            pm = re.search(attr + r'=["\']([^"\']+)["\']', b, re.I)
-            if pm:
-                pic = pm.group(1).strip()
-                if pic.startswith("//"):
-                    pic = "https:" + pic
-                elif pic.startswith("/"):
-                    pic = HOST + pic
-                break
+        pm = re.search(r"load(?:Banner|Image)\w*\(\s*['\"]([^'\"]+)['\"]", chunk)
+        if not pm:
+            pm = re.search(r'(?:data-original|data-src|data-banner|src)=["\']([^"\']+)["\']', chunk, re.I)
+        if pm:
+            pic = pm.group(1).strip()
+            if pic.startswith("//"):
+                pic = "https:" + pic
+            elif pic.startswith("/"):
+                pic = HOST + pic
         seen.add(aid)
         out.append({"vod_id": aid, "vod_name": name[:80], "vod_pic": pic, "vod_remarks": ""})
+    if out:
+        return out
+    # 兜底：旧主题的 archives 锚点
+    for aid, inner in re.findall(
+        r'<a[^>]+href=["\'](?:https?://[^/]+)?/archives/(\d+)/?["\'][^>]*>([\s\S]*?)</a>',
+        html, re.I,
+    ):
+        if aid in seen:
+            continue
+        name = _clean(inner)[:60] or ("热点 " + aid)
+        if any(k in name for k in AD_KW):
+            continue
+        seen.add(aid)
+        out.append({"vod_id": aid, "vod_name": name, "vod_pic": "", "vod_remarks": ""})
     return out
-
 
 def _extract_streams(html):
     if not html:
