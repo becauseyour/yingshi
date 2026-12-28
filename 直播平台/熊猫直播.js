@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 3.0.0
+// @version 3.1.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v3.0.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v3.1.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -100,10 +100,32 @@ async function post(path, form, referer) {
   return {};
 }
 
+async function getJson(url) {
+  await ensureSession(false);
+  const res = await request(url, { method: "GET" });
+  const j = JSON.parse(res.body || "{}");
+  await OmniBox.log("info", `[panda] GET ${url.split("/")[2]} status=${res.status} list=${(j.list || []).length}`);
+  return j;
+}
+
 async function listPage(page, limit, orderBy = "user", onlyNew = "N") {
   const offset = Math.max(0, (page - 1) * limit);
   const form = `orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=${limit}&offset=${offset}`;
-  const j = await post("/v1/live", form);
+  // 1) 官方 api /v1/live
+  let j = await post("/v1/live", form);
+  if (!Array.isArray(j.list) || !j.list.length) {
+    // 2) 官方 api /v1/live/index（新版官网列表接口）
+    j = await post("/v1/live/index", form);
+  }
+  if (!Array.isArray(j.list) || !j.list.length) {
+    // 3) cache-api 游客接口（部分网络下只有这个通，含成人房需过滤）
+    try {
+      j = await getJson(`https://cache-api.pandalive.co.kr/v1/live/index?${form}&viewerType=GUEST`);
+      if (Array.isArray(j.list)) j = { ...j, list: j.list.filter((it) => !it.isAdult) };
+    } catch (e) {
+      await OmniBox.log("warn", "[panda] cache-api 失败: " + e.message);
+    }
+  }
   return {
     list: Array.isArray(j.list) ? j.list : [],
     total: Number((j.page || {}).total || 0),
