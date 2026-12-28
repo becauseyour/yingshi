@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫聚合
-# @version 1.2.1
+# @version 1.3.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫聚合.py
 # @description PandaLive 聚合源：代理+直链；播放时按 uid 刷新 m3u8
 
 """
-熊猫聚合 — OmniBox v1.2.1
+熊猫聚合 — OmniBox v1.3.0
 
 来源脚本: TG @tvshare23 类 T3 Spider 适配
 数据: https://5721004.xyz/player/list.m3u + list.json
@@ -85,7 +85,11 @@ async def _load_m3u():
     cache_key = "panda_agg_m3u_v1"
     try:
         cached = await OmniBox.getCache(cache_key)
-        if isinstance(cached, dict) and cached.get("map"):
+        if (
+            isinstance(cached, dict)
+            and cached.get("map")
+            and int(cached.get("expiresAt") or 0) > int(time.time())
+        ):
             return cached["map"]
     except Exception:
         pass
@@ -115,7 +119,7 @@ async def _load_m3u():
             }
     try:
         await OmniBox.setCache(
-            cache_key, {"expiresAt": int(time.time()) + 45, "map": m}
+            cache_key, {"expiresAt": int(time.time()) + 20, "map": m}
         )
     except Exception:
         pass
@@ -126,7 +130,12 @@ async def _load_list():
     cache_key = "panda_agg_list_v1"
     try:
         cached = await OmniBox.getCache(cache_key)
-        if isinstance(cached, dict) and isinstance(cached.get("list"), list) and cached["list"]:
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("list"), list)
+            and cached["list"]
+            and int(cached.get("expiresAt") or 0) > int(time.time())
+        ):
             return cached["list"]
     except Exception:
         pass
@@ -204,7 +213,7 @@ async def _load_list():
 
     try:
         await OmniBox.setCache(
-            cache_key, {"expiresAt": int(time.time()) + 40, "list": processed}
+            cache_key, {"expiresAt": int(time.time()) + 20, "list": processed}
         )
     except Exception:
         pass
@@ -239,7 +248,7 @@ def _card(v):
 async def home(params, context):
     try:
         all_data = await _load_list()
-        cards = [_card(v) for v in _filter_sort(all_data, "all")[:40]]
+        cards = [_card(v) for v in _filter_sort(all_data, "all")[:48]]
         await OmniBox.log("info", "[熊猫聚合][home] n=%s" % len(all_data))
         return {"class": CLASSES, "list": cards, "filters": {}}
     except Exception as e:
@@ -258,7 +267,7 @@ async def category(params, context):
     try:
         all_list = await _load_list()
         filtered = _filter_sort(all_list, tid)
-        limit = 30
+        limit = 60
         start = (page - 1) * limit
         page_list = filtered[start : start + limit]
         pagecount = max(1, (len(filtered) + limit - 1) // limit)

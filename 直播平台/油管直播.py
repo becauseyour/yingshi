@@ -1,16 +1,50 @@
 # -*- coding: utf-8 -*-
 # @name 油管直播
-# @version 1.1.1
+# @version 1.2.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/油管直播.py
 # @description YouTube 直播；OmniBox vod_play_sources + hlsManifestUrl
 
 import json
 import re
+import time
 from urllib.parse import quote
 from spider_runner import OmniBox, run
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 HEADERS = {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8", "Referer": "https://www.youtube.com/"}
+
+_cookies = {}
+
+
+def _capture_cookies(res):
+    try:
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {str(k): v for k, v in (i for i in headers if isinstance(i, (list, tuple)) and len(i) == 2)}
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _req(url, opts):
+    headers = dict(opts.get("headers") or {})
+    if _cookies and "Cookie" not in headers:
+        headers["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
+    headers.setdefault("Accept-Encoding", "identity")
+    headers.setdefault("Connection", "close")
+    res = await OmniBox.request(url, dict(opts, headers=headers))
+    _capture_cookies(res)
+    return res
+
 LIVE_CLASSES = [
     {"type_id": "live", "type_name": "正在直播"},
     {"type_id": "news live", "type_name": "新闻直播"},
@@ -123,17 +157,86 @@ def _normalize_vid(raw):
     return raw
 
 
-async def _search_page(keyword):
-    url = "https://www.youtube.com/results?search_query=%s&sp=EgJAAQ%%253D%%253D" % quote(str(keyword or "live"))
-    res = await OmniBox.request(url, {"method": "GET", "headers": HEADERS, "timeout": 15})
-    data = _extract_json_after(res.get("body") or "", "ytInitialData") or {}
-    return _extract_videos(data, 30)
+def _find_continuation(data):
+    found = []
+    def scan(obj):
+        if found:
+            return
+        if isinstance(obj, dict):
+            cont = obj.get("continuationItemRenderer")
+            if isinstance(cont, dict):
+                token = ((cont.get("continuationEndpoint") or {}).get("continuationCommand") or {}).get("token")
+                if token:
+                    found.append(token); return
+            for v in obj.values():
+                scan(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                scan(v)
+    scan(data)
+    return found[0] if found else ""
 
+
+async def _search_page(keyword, page=1):
+    """第 1 页抓搜索页并缓存 continuation token，后续页走 youtubei 真分页。"""
+    cache_key = "yt_live_cont_%s" % re.sub(r"[^0-9A-Za-z]+", "_", str(keyword))[:40]
+    if page > 1:
+        try:
+            cached = await OmniBox.getCache(cache_key)
+        except Exception:
+            cached = None
+        if isinstance(cached, dict) and int(cached.get("expiresAt") or 0) > int(time.time()):
+            token = (cached.get("tokens") or {}).get(str(page - 1))
+            api_key = cached.get("api_key") or ""
+            if token and api_key:
+                payload = {
+                    "context": {"client": {"clientName": "WEB", "clientVersion": "2.20261228.00.00", "hl": "zh-CN", "gl": "US"}},
+                    "continuation": token,
+                }
+                headers = dict(HEADERS)
+                headers.update({"Content-Type": "application/json", "Origin": "https://www.youtube.com"})
+                r = await _req(
+                    "https://www.youtube.com/youtubei/v1/search?key=%s&prettyPrint=false" % quote(api_key),
+                    {"method": "POST", "headers": headers, "body": json.dumps(payload), "timeout": 15},
+                )
+                body = r.get("body") or ""
+                data = json.loads(body if isinstance(body, str) else body.decode("utf-8", "ignore") or "{}")
+                videos = _extract_videos(data, 30)
+                next_token = _find_continuation(data)
+                if next_token:
+                    cached.setdefault("tokens", {})[str(page)] = next_token
+                    cached["expiresAt"] = int(time.time()) + 600
+                    try:
+                        await OmniBox.setCache(cache_key, cached)
+                    except Exception:
+                        pass
+                return videos
+        # 无 token 时先补抓第 1 页再递归
+        await _search_page(keyword, 1)
+        return await _search_page(keyword, page)
+    url = "https://www.youtube.com/results?search_query=%s&sp=EgJAAQ%%253D%%253D" % quote(str(keyword or "live"))
+    res = await _req(url, {"method": "GET", "headers": HEADERS, "timeout": 15})
+    page_text = res.get("body") or ""
+    if isinstance(page_text, bytes):
+        page_text = page_text.decode("utf-8", "ignore")
+    data = _extract_json_after(page_text, "ytInitialData") or {}
+    token = _find_continuation(data)
+    m = re.search(r'"INNERTUBE_API_KEY":"([^"]+)"', page_text)
+    if token and m:
+        try:
+            await OmniBox.setCache(cache_key, {
+                "expiresAt": int(time.time()) + 600,
+                "api_key": m.group(1),
+                "tokens": {"1": token},
+            })
+        except Exception:
+            pass
+    return _extract_videos(data, 30)
 
 async def _extract_hls(video_id):
     video_id = _normalize_vid(video_id)
     watch = "https://www.youtube.com/watch?v=%s" % video_id
-    res = await OmniBox.request(watch, {"method": "GET", "headers": HEADERS, "timeout": 15})
+    res = await _req(watch, {"method": "GET", "headers": HEADERS, "timeout": 15})
     page = res.get("body") or ""
     player = _extract_json_after(page, "ytInitialPlayerResponse") or {}
     streaming = player.get("streamingData") or {}
@@ -158,7 +261,7 @@ async def _extract_hls(video_id):
                     api_url = "https://www.youtube.com/youtubei/v1/player?key=%s&prettyPrint=false" % quote(api_key)
                     headers = dict(HEADERS)
                     headers.update({"Content-Type": "application/json", "Origin": "https://www.youtube.com", "User-Agent": client.get("userAgent") or UA})
-                    r2 = await OmniBox.request(api_url, {"method": "POST", "headers": headers, "body": json.dumps(payload), "timeout": 12})
+                    r2 = await _req(api_url, {"method": "POST", "headers": headers, "body": json.dumps(payload), "timeout": 12})
                     data = json.loads((r2.get("body") or "{}"))
                     st = data.get("streamingData") or {}
                     if st.get("hlsManifestUrl"):
@@ -180,21 +283,21 @@ async def home(params, context):
 
 
 async def category(params, context):
-    tid = str((params or {}).get("categoryId") or "live")
-    page = _to_int((params or {}).get("page"), 1) or 1
+    tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or (params or {}).get("type_id") or "live")
+    page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
     try:
         keyword = tid if tid else "live"
         if "live" not in keyword.lower() and "直播" not in keyword:
             keyword = keyword + " live"
-        videos = await _search_page(keyword)
-        return {"list": videos, "page": page, "pagecount": page, "limit": len(videos), "total": len(videos)}
+        videos = await _search_page(keyword, page)
+        return {"list": videos, "page": page, "pagecount": page + (1 if len(videos) >= 20 else 0), "limit": 30, "total": len(videos)}
     except Exception as e:
         await OmniBox.log("error", "[category] %s" % e)
         return {"list": [], "page": 1, "pagecount": 0, "limit": 20, "total": 0}
 
 
 async def detail(params, context):
-    video_id = _normalize_vid((params or {}).get("videoId") or "")
+    video_id = _normalize_vid((params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("vod_id") or "")
     if not video_id:
         return {"list": []}
     try:
@@ -225,13 +328,15 @@ async def detail(params, context):
 
 
 async def search(params, context):
-    key = str((params or {}).get("keyword") or "").strip()
+    key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
     if not key:
         return {"list": []}
     if "live" not in key.lower() and "直播" not in key:
         key = key + " live"
     try:
-        return {"list": await _search_page(key), "page": 1, "pagecount": 1}
+        page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
+        videos = await _search_page(key, page)
+        return {"list": videos, "page": page, "pagecount": page + (1 if len(videos) >= 20 else 0), "limit": 30, "total": len(videos)}
     except Exception as e:
         await OmniBox.log("error", "[search] %s" % e)
         return {"list": []}
@@ -242,14 +347,16 @@ async def play(params, context):
     video_id = _normalize_vid(play_id)
     watch = "https://www.youtube.com/watch?v=%s" % video_id if video_id else ""
     mobile = "https://m.youtube.com/watch?v=%s" % video_id if video_id else ""
+    flag = str((params or {}).get("flag") or (params or {}).get("source") or "油管直播")
     if not video_id:
-        return {"urls": [], "parse": 0, "header": HEADERS}
+        return {"urls": [], "flag": flag, "parse": 0, "header": HEADERS}
     try:
         data = await _extract_hls(video_id)
         hls = data.get("hls_url") or ""
         if hls:
             return {
                 "urls": [{"name": "HLS直播", "url": hls}],
+                "flag": flag,
                 "parse": 0,
                 "header": HEADERS,
             }
@@ -264,6 +371,7 @@ async def play(params, context):
                 {"name": "YouTube网页", "url": watch},
                 {"name": "移动网页", "url": mobile},
             ],
+            "flag": flag,
             "parse": 1,
             "header": HEADERS,
         }
@@ -271,6 +379,7 @@ async def play(params, context):
         await OmniBox.log("error", "[play] %s" % e)
         return {
             "urls": [{"name": "YouTube网页", "url": watch}] if watch else [],
+            "flag": flag,
             "parse": 1,
             "header": HEADERS,
         }

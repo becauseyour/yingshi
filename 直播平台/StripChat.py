@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name StripChat
-# @version 1.0.0
+# @version 1.1.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/StripChat.py
 # @description StripChat 直播；仅展示在线房间
 
@@ -17,6 +17,39 @@ HOSTS = [
 ]
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
 CDN = "doppiocdn.org"
+
+
+_cookies = {}
+
+
+def _capture_cookies(res):
+    try:
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {str(k): v for k, v in (i for i in headers if isinstance(i, (list, tuple)) and len(i) == 2)}
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _request(url, opts):
+    headers = dict(opts.get("headers") or {})
+    if _cookies and "Cookie" not in headers:
+        headers["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
+    headers.setdefault("Accept-Encoding", "identity")
+    headers.setdefault("Connection", "close")
+    res = await OmniBox.request(url, dict(opts, headers=headers))
+    _capture_cookies(res)
+    return res
 
 CLASSES = [
     {"type_id": "girls", "type_name": "女主播"},
@@ -39,7 +72,6 @@ TAG_VALUES = [
     {"n": "白人", "v": "ethnicityWhite"},
     {"n": "拉丁", "v": "ethnicityLatino"},
     {"n": "黑人", "v": "ethnicityEbony"},
-    {"n": "18+", "v": "ageTeen"},
     {"n": "青年", "v": "ageYoung"},
 ]
 
@@ -82,7 +114,7 @@ async def _api(path):
             "Referer": host + "/",
         }
         try:
-            res = await OmniBox.request(
+            res = await _request(
                 url, {"method": "GET", "headers": headers, "timeout": 12}
             )
             body = res.get("body") or ""
@@ -145,8 +177,8 @@ async def home(params, context):
 
 async def category(params, context):
     p = params or {}
-    tid = str(p.get("categoryId") or p.get("tid") or "girls")
-    page = _to_int(p.get("page"), 1) or 1
+    tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "girls")
+    page = _to_int(p.get("page") or p.get("pg"), 1) or 1
     tag = ""
     if isinstance(p.get("filters"), dict):
         tag = str(p["filters"].get("tag") or "")
@@ -244,22 +276,28 @@ async def detail(params, context):
 
 
 async def search(params, context):
-    key = str((params or {}).get("keyword") or "").strip()
+    key = str(
+        (params or {}).get("keyword")
+        or (params or {}).get("wd")
+        or (params or {}).get("key")
+        or ""
+    ).strip()
+    page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
     if not key:
-        return {"list": []}
-    # 返回四个主分类入口，点进后用 search 假 id 查
-    items = []
+        return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 60}
+    items, seen = [], set()
     for c in CLASSES:
-        items.append(
-            {
-                "vod_id": "search %s %s" % (c["type_id"], key),
-                "vod_name": "搜索「%s」· %s" % (key, c["type_name"]),
-                "vod_pic": "",
-                "vod_remarks": "点进查看结果",
-            }
+        path = (
+            "/api/front/v4/models/search/group/username?query=%s&limit=100&primaryTag=%s"
+            % (quote(key), quote(c["type_id"]))
         )
-    return {"list": items, "page": 1, "pagecount": 1}
-
+        data, _ = await _api(path)
+        for m in data.get("models") or []:
+            it = _model_item(m)
+            if it.get("_live") and it["vod_id"] not in seen:
+                seen.add(it["vod_id"])
+                items.append({k: v for k, v in it.items() if not k.startswith("_")})
+    return {"list": items, "page": page, "pagecount": 1, "limit": 60, "total": len(items)}
 
 async def play(params, context):
     play_id = str(
@@ -274,8 +312,9 @@ async def play(params, context):
         "Referer": HOSTS[0] + "/",
     }
     m = re.search(r"(?:main_|sacf_|dop_)?(\d+)$", play_id)
+    flag = str((params or {}).get("flag") or (params or {}).get("source") or "StripChat")
     if not m:
-        return {"urls": [], "parse": 0, "header": headers}
+        return {"urls": [], "flag": flag, "parse": 0, "header": headers}
     sid = m.group(1)
 
     candidates = []
@@ -297,7 +336,7 @@ async def play(params, context):
     urls = []
     for m3 in candidates:
         try:
-            res = await OmniBox.request(
+            res = await _request(
                 m3, {"method": "GET", "headers": headers, "timeout": 10}
             )
             body = res.get("body") or ""
@@ -327,8 +366,8 @@ async def play(params, context):
     if not urls:
         # 仍返回 master，交给客户端
         urls = [{"name": "直播", "url": candidates[0]}]
-        return {"urls": urls, "parse": 1, "header": headers}
-    return {"urls": urls, "parse": 0, "header": headers}
+        return {"urls": urls, "flag": flag, "parse": 1, "header": headers}
+    return {"urls": urls, "flag": flag, "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":

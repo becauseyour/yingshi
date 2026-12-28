@@ -1,26 +1,61 @@
 # -*- coding: utf-8 -*-
 # @name 咖啡直播
-# @version 1.1.0
+# @version 1.2.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/咖啡直播.py
 # @description 体育赛事直播+录像回放；直播仅展示在线房间；OmniBox vod_play_sources
 
 """
-咖啡直播 — OmniBox v1.1.0
-站点: https://kafeizhibo.com
+咖啡直播 — OmniBox v1.2.0
+站点: https://www.kafeizhibo.cc（原 .com 已 302 跳转）
 直播: GET /api/v1/archor  详情 /api/v1/room/{room_id}
 录像: GET /api/v1/recordings  详情 /api/v1/match/{id}/recordings
 """
 
 import json
+import re
 from urllib.parse import quote
 
 from spider_runner import OmniBox, run
 
-HOST = "https://kafeizhibo.com"
+HOSTS = ["https://www.kafeizhibo.cc", "https://kafeizhibo.cc", "https://kafeizhibo.com"]
+HOST = HOSTS[0]
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
 )
+
+
+_cookies = {}
+
+
+def _capture_cookies(res):
+    try:
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {str(k): v for k, v in (i for i in headers if isinstance(i, (list, tuple)) and len(i) == 2)}
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _request(url, opts):
+    headers = dict(opts.get("headers") or {})
+    if _cookies and "Cookie" not in headers:
+        headers["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
+    headers.setdefault("Accept-Encoding", "identity")
+    headers.setdefault("Connection", "close")
+    res = await OmniBox.request(url, dict(opts, headers=headers))
+    _capture_cookies(res)
+    return res
 
 CLASSES = [
     {"type_id": "live_all", "type_name": "🔴 直播全部"},
@@ -51,25 +86,32 @@ def _norm_url(path):
 
 
 async def _get_json(path, referer=None, params=None):
-    url = HOST + path
+    qs = ""
     if params:
-        qs = "&".join("%s=%s" % (k, quote(str(v))) for k, v in params.items())
-        url = url + ("&" if "?" in url else "?") + qs
-    headers = {
-        "User-Agent": UA,
-        "Accept": "application/json, text/plain, */*",
-        "Referer": referer or (HOST + "/live/all"),
-        "Origin": HOST,
-    }
-    res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 12})
-    text = (res.get("body") or "").strip()
-    if not text:
-        return {}
-    try:
-        return json.loads(text)
-    except Exception:
-        return {}
-
+        qs = ("&" if "?" in path else "?") + "&".join(
+            "%s=%s" % (k, quote(str(v))) for k, v in params.items()
+        )
+    for host in list(HOSTS):
+        headers = {
+            "User-Agent": UA,
+            "Accept": "application/json, text/plain, */*",
+            "Referer": referer or (host + "/live/all"),
+            "Origin": host,
+        }
+        try:
+            res = await _request(host + path + qs, {"method": "GET", "headers": headers, "timeout": 12})
+            body = res.get("body") or ""
+            text = (body.decode("utf-8", "ignore") if isinstance(body, bytes) else str(body)).strip()
+            if not text.startswith("{"):
+                continue
+            data = json.loads(text)
+            if isinstance(data, dict) and data.get("code") == 200:
+                if HOSTS[0] != host:
+                    HOSTS.remove(host); HOSTS.insert(0, host)
+                return data
+        except Exception:
+            continue
+    return {}
 
 def _parse_live_list(items, category_filter=None):
     seen = set()
@@ -242,8 +284,8 @@ async def home(params, context):
 
 
 async def category(params, context):
-    tid = str((params or {}).get("categoryId") or "live_all")
-    page = _to_int((params or {}).get("page"), 1) or 1
+    tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or (params or {}).get("type_id") or "live_all")
+    page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
     try:
         if tid in ("live_all", "live_1", "live_2"):
             data = await _get_json("/api/v1/archor")
@@ -254,8 +296,8 @@ async def category(params, context):
                 else []
             )
             return {
-                "list": vod_list,
-                "page": 1,
+                "list": vod_list if page == 1 else [],
+                "page": page,
                 "pagecount": 1,
                 "limit": 100,
                 "total": len(vod_list),
@@ -301,7 +343,7 @@ async def category(params, context):
 
 
 async def detail(params, context):
-    vid = str((params or {}).get("videoId") or "").strip()
+    vid = str((params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("vod_id") or "").strip()
     if not vid:
         return {"list": []}
     try:
@@ -318,7 +360,7 @@ async def detail(params, context):
 
 
 async def search(params, context):
-    key = str((params or {}).get("keyword") or "").strip()
+    key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
     if not key:
         return {"list": []}
     keyword = key.lower()
@@ -391,17 +433,19 @@ async def play(params, context):
         or (params or {}).get("id")
         or ""
     ).strip()
+    flag = str((params or {}).get("flag") or (params or {}).get("source") or "咖啡直播")
     headers = {
         "User-Agent": UA,
-        "Referer": HOST + "/",
-        "Origin": HOST,
+        "Referer": HOSTS[0] + "/",
+        "Origin": HOSTS[0],
     }
     if not play_id:
-        return {"urls": [], "parse": 0, "header": headers}
+        return {"urls": [], "flag": flag, "parse": 0, "header": headers}
 
     if play_id.startswith("http"):
         return {
             "urls": [{"name": "播放", "url": play_id}],
+            "flag": flag,
             "parse": 0,
             "header": headers,
         }
@@ -422,9 +466,9 @@ async def play(params, context):
             u = ((d.get("archor") or {}).get("stream_url") or "").strip()
             if u:
                 urls.append({"name": "直播", "url": u})
-        return {"urls": urls, "parse": 0, "header": headers}
+        return {"urls": urls, "flag": flag, "parse": 0, "header": headers}
 
-    return {"urls": [], "parse": 0, "header": headers}
+    return {"urls": [], "flag": flag, "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":

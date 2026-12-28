@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 斗鱼直播
-# @version 1.1.1
+# @version 1.2.0
 # @description 斗鱼直播 OmniBox 源：仅展示在线直播间；修复详情 videoId / 播放取流
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/斗鱼.py
 import hashlib
@@ -16,6 +16,39 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 )
+
+
+_cookies = {}
+
+
+def _capture_cookies(res):
+    try:
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {str(k): v for k, v in (i for i in headers if isinstance(i, (list, tuple)) and len(i) == 2)}
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _req(url, opts):
+    headers = dict(opts.get("headers") or {})
+    if _cookies and "Cookie" not in headers:
+        headers["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
+    headers.setdefault("Accept-Encoding", "identity")
+    headers.setdefault("Connection", "close")
+    res = await OmniBox.request(url, dict(opts, headers=headers))
+    _capture_cookies(res)
+    return res
 
 CLASSES = [
     {"type_id": "0_0", "type_name": "全部热门"},
@@ -66,7 +99,7 @@ async def _request(url, method="GET", body=None, referer=HOST + "/", extra_heade
     opts = {"method": method, "headers": headers, "timeout": 12}
     if body is not None:
         opts["body"] = body
-    res = await OmniBox.request(url, opts)
+    res = await _req(url, opts)
     status = int(res.get("statusCode") or 0)
     body_r = res.get("body")
     if isinstance(body_r, bytes):
@@ -169,30 +202,39 @@ def _is_live(room):
 
 
 async def _play_h5(rid):
-    """尝试多组 H5 取流（部分房间/时段可用）。"""
+    """H5 取流：homeH5Enc 取 v，sign=md5(rid+did+tt+v)；失败再试旧 auth 头。"""
+    import uuid as _uuid
     tt = str(int(time.time()))
+    did = _uuid.uuid4().hex
+    attempts = []
+    try:
+        data = await _get_json(
+            "https://www.douyu.com/swf_api/homeH5Enc?rids=%s" % rid,
+            referer=HOST + "/" + rid,
+        )
+        enc = ((data.get("data") or {}).get("room%s" % rid)) or ""
+        m = re.search(r'= "(\d+)"', enc)
+        v = m.group(1) if m else ""
+        if v:
+            sign = hashlib.md5(("%s%s%s%s" % (rid, did, tt, v)).encode()).hexdigest()
+            attempts.append((
+                "https://www.douyu.com/lapi/live/getH5Play/%s" % rid,
+                "v=%s&did=%s&tt=%s&sign=%s&cdn=&rate=0&ver=Douyu_223061205&iar=1&ive=0&hevc=0&fa=0"
+                % (v, did, tt, sign),
+                {"Content-Type": "application/x-www-form-urlencoded"},
+            ))
+    except Exception:
+        pass
     auth = hashlib.md5(("room" + rid + tt + "zNzMVNouhkLCJQUn").encode("utf-8")).hexdigest()
-    endpoints = [
+    attempts.append((
         "https://www.douyu.com/lapi/live/getH5Play/%s" % rid,
-        "https://playweb.douyucdn.cn/lapi/live/getH5Play/%s" % rid,
-    ]
-    body = "rid=%s&rate=0" % rid
-    headers_extra = {
-        "Content-Type": "application/x-www-form-urlencoded",
-        "rid": rid,
-        "time": tt,
-        "auth": auth,
-    }
-    for url in endpoints:
+        "rid=%s&rate=0" % rid,
+        {"Content-Type": "application/x-www-form-urlencoded", "rid": rid, "time": tt, "auth": auth},
+    ))
+    for url, body, extra in attempts:
         try:
-            status, text = await _request(
-                url,
-                method="POST",
-                body=body,
-                referer=HOST + "/" + rid,
-                extra_headers=headers_extra,
-            )
-            if not text or text[:1] == "<":
+            status, text = await _request(url, method="POST", body=body, referer=HOST + "/" + rid, extra_headers=extra)
+            if not text or text[:1] in ("<", '"'):
                 continue
             data = json.loads(text)
             if int(data.get("error") or -1) != 0:
@@ -209,7 +251,6 @@ async def _play_h5(rid):
         except Exception:
             continue
     return ""
-
 
 async def home(params, context):
     try:
@@ -238,7 +279,9 @@ async def category(params, context):
     )
     page = _page((params or {}).get("page") or (params or {}).get("pg") or 1)
     try:
-        url = HOST + "/gapi/rkc/directory/mixList/%s/%s" % (tid, page)
+        # mixList 每页 120 个，客户端按 60/页切片，翻页不重不漏
+        api_page = (page + 1) // 2
+        url = HOST + "/gapi/rkc/directory/mixList/%s/%s" % (tid, api_page)
         data = await _get_json(url)
         d = data.get("data") or {}
         rl = d.get("rl") or []
@@ -249,20 +292,22 @@ async def category(params, context):
             card = _room_item(it)
             if card:
                 cards.append(card)
-        pgcnt = int(d.get("pgcnt") or page)
+        pgcnt = int(d.get("pgcnt") or api_page)
+        half = 0 if page % 2 == 1 else 60
+        page_cards = cards[half:half + 60]
         await OmniBox.log(
-            "info", "[斗鱼][category] tid=%s page=%s list=%s" % (tid, page, len(cards))
+            "info", "[斗鱼][category] tid=%s page=%s list=%s" % (tid, page, len(page_cards))
         )
         return {
-            "list": cards,
+            "list": page_cards,
             "page": page,
-            "pagecount": max(pgcnt, page),
-            "total": len(cards) * max(pgcnt, 1),
+            "pagecount": max(pgcnt * 2, page),
+            "limit": 60,
+            "total": pgcnt * 120,
         }
     except Exception as e:
         await OmniBox.log("error", "[斗鱼][category] %s" % e)
         return {"list": [], "page": page, "pagecount": page, "total": 0}
-
 
 async def search(params, context):
     keyword = str(
