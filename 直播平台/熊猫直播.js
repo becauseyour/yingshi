@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 3.1.0
+// @version 3.2.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v3.1.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v3.2.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -108,28 +108,43 @@ async function getJson(url) {
   return j;
 }
 
+function guestWatchable(it) {
+  // 游客能看：非成人房、无密码、在播。成人房需韩国实名，游客一律过滤。
+  return it && !it.isAdult && !it.isPw && it.isLive !== false;
+}
+
 async function listPage(page, limit, orderBy = "user", onlyNew = "N") {
   const offset = Math.max(0, (page - 1) * limit);
   const form = `orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=${limit}&offset=${offset}`;
-  // 1) 官方 api /v1/live
+  // 1) 官方 api /v1/live（本身只返回游客可看的非成人房）
   let j = await post("/v1/live", form);
   if (!Array.isArray(j.list) || !j.list.length) {
     // 2) 官方 api /v1/live/index（新版官网列表接口）
     j = await post("/v1/live/index", form);
   }
-  if (!Array.isArray(j.list) || !j.list.length) {
-    // 3) cache-api 游客接口（部分网络下只有这个通，含成人房需过滤）
-    try {
-      j = await getJson(`https://cache-api.pandalive.co.kr/v1/live/index?${form}&viewerType=GUEST`);
-      if (Array.isArray(j.list)) j = { ...j, list: j.list.filter((it) => !it.isAdult) };
-    } catch (e) {
-      await OmniBox.log("warn", "[panda] cache-api 失败: " + e.message);
-    }
+  if (Array.isArray(j.list) && j.list.length) {
+    return {
+      list: j.list.filter(guestWatchable),
+      total: Number((j.page || {}).total || 0),
+    };
   }
-  return {
-    list: Array.isArray(j.list) ? j.list : [],
-    total: Number((j.page || {}).total || 0),
-  };
+  // 3) cache-api 游客接口：含成人房，拉全部页过滤后切片，保证游客能看的都在、不能看的都不出现
+  try {
+    const all = [];
+    for (let off = 0; off < 600; off += 100) {
+      const cj = await getJson(
+        `https://cache-api.pandalive.co.kr/v1/live/index?orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=100&offset=${off}&viewerType=GUEST`
+      );
+      const lst = Array.isArray(cj.list) ? cj.list : [];
+      all.push(...lst.filter(guestWatchable));
+      if (lst.length < 100) break;
+    }
+    await OmniBox.log("info", `[panda] cache-api 游客可看共 ${all.length} 个`);
+    return { list: all.slice(offset, offset + limit), total: all.length };
+  } catch (e) {
+    await OmniBox.log("warn", "[panda] cache-api 失败: " + e.message);
+  }
+  return { list: [], total: 0 };
 }
 
 function isOnline(it) {
