@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 4.3.0
+// @version 4.4.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v4.3.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v4.4.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -41,6 +41,14 @@ const CLASSES = [
 ];
 
 let cookies = {};
+// 登录 Cookie 从环境变量 PANDA_COOKIE 读取，切勿写死在脚本里（仓库公开会泄露账号）
+try {
+  const envCookie = (typeof process !== "undefined" && process.env && process.env.PANDA_COOKIE) || "";
+  for (const part of String(envCookie).split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) cookies[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+} catch (e) {}
 let sessionReady = false;
 
 function captureCookies(headers) {
@@ -88,7 +96,7 @@ function request(url, opts = {}) {
 
 async function ensureSession(force) {
   if (sessionReady && !force) return;
-  if (force) cookies = {};
+  if (force && !cookies.sessKey) cookies = {};
   try { await request(API + "/v1/member/app_token", { timeout: 4000 }); } catch (e) {}
   sessionReady = true;
 }
