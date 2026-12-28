@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.2.1
+# @version 1.3.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.py
-# @description PandaLive 直播源（OmniBox）：仅展示在线直播间；play 用 action=watch&userId 取 PlayList.hls
+# @description PandaLive 直播源（OmniBox）：实时同步在线直播间；会话 Cookie 自动维护；play 取 PlayList.hls 多线路
 
 """
-熊猫直播 (PandaLive) — OmniBox v1.2.1
+熊猫直播 (PandaLive) — OmniBox v1.3.0
 
 站点: https://www.pandalive.co.kr
 列表: POST /v1/live
 播放: POST /v1/live/play  (form: action=watch&userId=...)
-说明: 仅返回在线房间；密码房 / 未开播跳过；成人房需地区可用；播放需 Origin 头
+说明: 仅返回在线房间；密码房 / 未开播跳过；成人房需地区可用；播放必须带会话 Cookie（sessKey 等），无 Cookie 时接口返回 400/断连
 """
 
 import json
@@ -29,6 +29,7 @@ UA = (
 
 _x_device_info = {"t": "webPc", "v": "1.0", "ui": 0}
 _token_ready = False
+_cookies = {}
 
 
 def _to_int(v, default=0):
@@ -45,22 +46,59 @@ def _headers(extra=None):
         "Origin": BASE,
         "Referer": BASE + "/",
         "x-device-info": json.dumps(_x_device_info, separators=(",", ":")),
+        "Accept-Encoding": "identity",
+        "Connection": "close",
     }
+    if _cookies:
+        h["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
     if extra:
         h.update(extra)
     return h
 
 
-async def _ensure_token():
-    global _token_ready
-    if _token_ready:
-        return
+def _capture_cookies(res):
+    """从响应头里收集 Set-Cookie（OmniBox.request 不会自动保存会话）。"""
     try:
-        await OmniBox.request(BASE, {"method": "GET", "headers": _headers(), "timeout": 8})
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {
+                str(k): v
+                for k, v in (item for item in headers if isinstance(item, (list, tuple)) and len(item) == 2)
+            }
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            values = value if isinstance(value, (list, tuple)) else [value]
+            for item in values:
+                # 多个 cookie 可能被逗号拼接，只取每段的 name=value
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _request(url, opts):
+    res = await OmniBox.request(url, opts)
+    _capture_cookies(res)
+    return res
+
+
+async def _ensure_token(force=False):
+    global _token_ready
+    if _token_ready and not force:
+        return
+    if force:
+        _cookies.clear()
+    try:
+        await _request(BASE, {"method": "GET", "headers": _headers(), "timeout": 8})
     except Exception:
         pass
     try:
-        await OmniBox.request(
+        await _request(
             f"{API}/v1/member/app_token",
             {"method": "GET", "headers": _headers(), "timeout": 8},
         )
@@ -69,7 +107,7 @@ async def _ensure_token():
     _token_ready = True
 
 
-async def _list_live(page=1, page_size=40, order_by="user", only_new="N"):
+async def _list_live(page=1, page_size=40, order_by="user", only_new="N", _retry=True):
     await _ensure_token()
     offset = max(0, (page - 1) * page_size)
     body = "orderBy=%s&onlyNewBj=%s&limit=%s&offset=%s" % (
@@ -79,7 +117,7 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N"):
         offset,
     )
     try:
-        res = await OmniBox.request(
+        res = await _request(
             f"{API}/v1/live",
             {
                 "method": "POST",
@@ -87,7 +125,7 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N"):
                     {"Content-Type": "application/x-www-form-urlencoded; charset=UTF-8"}
                 ),
                 "body": body,
-                "timeout": 10,
+                "timeout": 12,
             },
         )
         _b = res.get("body") or ""
@@ -95,32 +133,45 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N"):
         j = json.loads(text) if text.strip().startswith("{") else {}
         if isinstance(j, dict) and isinstance(j.get("list"), list):
             return j
+        # 会话失效时接口返回 400/空，刷新 Cookie 重试一次
+        if _retry:
+            await _ensure_token(force=True)
+            return await _list_live(page, page_size, order_by, only_new, _retry=False)
     except Exception as e:
         await OmniBox.log("warn", "[list] %s" % e)
+        if _retry:
+            await _ensure_token(force=True)
+            return await _list_live(page, page_size, order_by, only_new, _retry=False)
     return {"list": []}
 
-
-async def _list_aggregate(max_pages=4, page_size=40, order_by="user", only_new="N"):
-    cache_key = "pandalive_agg_v3_%s_%s" % (order_by, only_new)
+async def _list_aggregate(order_by="user", only_new="N"):
+    """实时拉全部在线房间：limit=100 分页抓取，缓存仅 20 秒且校验过期。"""
+    cache_key = "pandalive_agg_v4_%s_%s" % (order_by, only_new)
     try:
         cached = await OmniBox.getCache(cache_key)
-        if isinstance(cached, dict) and isinstance(cached.get("list"), list) and cached["list"]:
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("list"), list)
+            and cached["list"]
+            and int(cached.get("expiresAt") or 0) > int(time.time())
+        ):
             return cached["list"]
     except Exception:
         pass
 
+    first = await _list_live(page=1, page_size=100, order_by=order_by, only_new=only_new)
+    pages = [first]
+    page_info = first.get("page") or {}
+    last_page = min(_to_int(page_info.get("lastPage"), 1) or 1, 6)
+    for p in range(2, last_page + 1):
+        pages.append(
+            await _list_live(page=p, page_size=100, order_by=order_by, only_new=only_new)
+        )
+
     seen, result = set(), []
-    for p in range(1, max_pages + 1):
-        j = await _list_live(page=p, page_size=page_size, order_by=order_by, only_new=only_new)
-        items = j.get("list") or []
-        added = 0
-        for it in items:
-            if not isinstance(it, dict):
-                continue
-            # 仅保留在线：跳过密码房、未开播、无 userId
-            if it.get("isPw"):
-                continue
-            if not _is_online(it):
+    for j in pages:
+        for it in j.get("list") or []:
+            if not isinstance(it, dict) or it.get("isPw") or not _is_online(it):
                 continue
             uid = str(it.get("userId") or "").strip()
             code = str(it.get("code") or uid).strip()
@@ -129,18 +180,14 @@ async def _list_aggregate(max_pages=4, page_size=40, order_by="user", only_new="
                 continue
             seen.add(key)
             result.append(it)
-            added += 1
-        if added == 0 and p > 1:
-            break
 
     try:
         await OmniBox.setCache(
-            cache_key, {"expiresAt": int(time.time()) + 25, "list": result}
+            cache_key, {"expiresAt": int(time.time()) + 20, "list": result}
         )
     except Exception:
         pass
     return result
-
 
 def _extract_m3u8(obj):
     """从 PlayList.hls / hls2 / hls3 或全文正则提取 m3u8。"""
@@ -177,7 +224,7 @@ def _extract_m3u8(obj):
     return ""
 
 
-async def _live_play(user_id, play_code=""):
+async def _live_play_once(user_id, play_code=""):
     """优先 form: action=watch&userId=；失败再试 JSON play_id。"""
     await _ensure_token()
     uid = (user_id or "").strip()
@@ -194,7 +241,7 @@ async def _live_play(user_id, play_code=""):
         }
     )
     try:
-        res = await OmniBox.request(
+        res = await _request(
             f"{API}/v1/live/play",
             {"method": "POST", "headers": headers, "body": form, "timeout": 12},
         )
@@ -221,7 +268,7 @@ async def _live_play(user_id, play_code=""):
             }
         )
         try:
-            res = await OmniBox.request(
+            res = await _request(
                 f"{API}/v1/live/play",
                 {"method": "POST", "headers": headers2, "body": body, "timeout": 12},
             )
@@ -233,6 +280,37 @@ async def _live_play(user_id, play_code=""):
             await OmniBox.log("warn", "[play] json 失败: %s" % e)
 
     return {}
+
+
+
+async def _live_play(user_id, play_code=""):
+    j = await _live_play_once(user_id, play_code)
+    if _extract_m3u8(j):
+        return j
+    # 会话 Cookie 失效是播放失败主因：刷新会话重试一次
+    await _ensure_token(force=True)
+    return await _live_play_once(user_id, play_code)
+
+
+def _extract_all_m3u8(obj):
+    """PlayList.hls / hls2 / hls3 全部线路，去重保序。"""
+    urls = []
+    playlist = (obj or {}).get("PlayList") or (obj or {}).get("playList") or {}
+    if isinstance(playlist, dict):
+        for key in ("hls", "hls2", "hls3"):
+            arr = playlist.get(key)
+            if isinstance(arr, list):
+                for item in arr:
+                    u = item.get("url") if isinstance(item, dict) else item
+                    if isinstance(u, str) and u.startswith("http") and u not in urls:
+                        urls.append(u.strip())
+            elif isinstance(arr, str) and arr.startswith("http") and arr not in urls:
+                urls.append(arr.strip())
+    if not urls:
+        one = _extract_m3u8(obj)
+        if one:
+            urls.append(one)
+    return urls
 
 
 def _is_online(it):
@@ -295,7 +373,7 @@ async def home(params, context):
             {"type_name": "新秀", "type_id": "live_newbj"},
             {"type_name": "最新", "type_id": "live_new"},
         ]
-        items = await _list_aggregate(max_pages=2, page_size=40, order_by="user", only_new="N")
+        items = await _list_aggregate(order_by="user", only_new="N")
         videos = [v for v in (_to_vod(it) for it in items[:60]) if v]
         return {"class": classes, "list": videos[:48], "filters": {}}
     except Exception as e:
@@ -309,25 +387,19 @@ async def category(params, context):
         page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
         order_by, only_new = _tid_to_sort(tid)
         await OmniBox.log("info", "[category] %s page=%s" % (tid, page))
-        if page == 1:
-            items = await _list_aggregate(
-                max_pages=3, page_size=40, order_by=order_by, only_new=only_new
-            )
-        else:
-            j = await _list_live(page=page, page_size=40, order_by=order_by, only_new=only_new)
-            items = [
-                it
-                for it in (j.get("list") or [])
-                if isinstance(it, dict) and _is_online(it)
-            ]
+        items = await _list_aggregate(order_by=order_by, only_new=only_new)
+        total = len(items)
+        page_size = 60
+        pagecount = max(1, (total + page_size - 1) // page_size)
+        page = min(page, pagecount)
+        items = items[(page - 1) * page_size: page * page_size]
         videos = [v for v in (_to_vod(it) for it in items) if v]
-        pagecount = page + 1 if len(videos) >= 20 else page
         return {
             "list": videos,
             "page": page,
             "pagecount": pagecount,
-            "limit": 40,
-            "total": pagecount * 40,
+            "limit": page_size,
+            "total": total,
         }
     except Exception as e:
         await OmniBox.log("error", "[category] 失败: %s" % e)
@@ -389,7 +461,7 @@ async def search(params, context):
         if not key:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 0}
         await OmniBox.log("info", "[search] %s" % key)
-        items = await _list_aggregate(max_pages=3, page_size=40)
+        items = await _list_aggregate()
         key_l = key.lower()
         result = []
         for it in items:
@@ -446,7 +518,8 @@ async def play(params, context):
             user_id = (play_code or "").split("_")[0]
 
         j = await _live_play(user_id, play_code)
-        m3u8 = _extract_m3u8(j)
+        m3u8_list = _extract_all_m3u8(j)
+        m3u8 = m3u8_list[0] if m3u8_list else ""
 
         headers = {
             "User-Agent": UA,
@@ -456,7 +529,10 @@ async def play(params, context):
 
         if m3u8:
             return {
-                "urls": [{"name": "直播", "url": m3u8}],
+                "urls": [
+                    {"name": "直播" if i == 0 else "备选%s" % i, "url": u}
+                    for i, u in enumerate(m3u8_list)
+                ],
                 "flag": flag,
                 "header": headers,
                 "parse": 0,
