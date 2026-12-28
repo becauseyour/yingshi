@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 魔法影视
-# @version 1.1.0
+# @version 1.1.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/魔法影视.py
 # @description 魔法影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -101,11 +101,11 @@ class Spider:
     def __init__(self):
         self.net = _OmniNet()
         self.siteName = "魔法影视"
-        self.siteUrl = "https://movie.mofaxi.cn"
+        self.siteUrl = ("http:"+"//l98.cn")
         self.cmsApi = ('https:'+'//api.wsyzy.net/api.php/provide/vod')
         self.mfSalt = ("mfys-api"+"-guard-v1")
         self.mfClient = "web"
-        self.referer = "https://movie.mofaxi.cn/"
+        self.referer = ("h"+"ttp://l98.cn/")
         self.brandName = "蝴蝶影视"
         self.brandActor = "🦋 TG群: @tvshare23"
         self.brandDirector = "🦋 蝴蝶影视"
@@ -124,13 +124,13 @@ class Spider:
             ("71", "Netflix电影"),
             ("72", "Netflix剧集")
         ]
-        # 官方站 search_api 配置的直连采集接口（l98.cn 聚合搜索已 502）
         self.searchSources = [
-            "https://api.ffzyapi.com/api.php/provide/vod/from/ffm3u8/",
-            "https://caiji.xgzyapi.com/api.php/provide/vod/from/xiguam3u8/",
-            "https://caiji.dyttzyapi.com/api.php/provide/vod/from/dyttm3u8/",
-            "https://cj.rycjapi.com/api.php/provide/vod/from/rym3u8/",
-            "https://bf.xoxowin86cisyap.com/api.php/provide/vod/",
+            ('tvbo'+'x-py://source-616fbcbf9e'),
+            ("tvbox-"+"py://wencai"),
+            ("tvbox-py"+"://source-4eb17c91b4"),
+            ('tvbox'+'-py://source-0ad659640c'),
+            ('tv'+'box-py://source-cb4888cc81'),
+            ("tvbo"+"x-py://source-90e25e2716")
         ]
         self.adRe = re.compile(r"(访问新站|请访问|新站|广告|公告)")
 
@@ -329,12 +329,12 @@ class Spider:
         return self._listing(data, page, "", 0.7)
 
     async def _search_one(self, api, kw, page):
-        qs = urllib.parse.urlencode(
-            {"ac": "detail", "wd": kw, "pg": page}, quote_via=quote
-        )
-        j = await self._fetch_json(api + "?" + qs, headers={"Referer": self.referer})
-        data = j.get("list") if isinstance(j, dict) else None
-        return data if isinstance(data, list) else []
+        for attempt in range(2):
+            j = (await self._api_signed("POST", ("/api/"+"search"), {"api": api, "keyword": kw, "page": page}))
+            data = j.get("data") if isinstance(j, dict) else None
+            if isinstance(data, list) and data:
+                return data
+        return []
 
     async def searchContent(self, key, quick, pg="1"):
         page = self._page_num(pg)
@@ -446,15 +446,7 @@ class Spider:
             api = raw[:cut]
             vid = raw[cut + 1:]
         v = None
-        if api and api.startswith("http"):
-            qs = urllib.parse.urlencode({"ac": "detail", "ids": vid}, quote_via=quote)
-            data = await self._fetch_json(api + "?" + qs, headers={"Referer": self.referer})
-            lst = data.get("list") if isinstance(data, dict) else None
-            if isinstance(lst, list) and lst:
-                v = lst[0]
-            if not v:
-                raise RuntimeError("魔法影视搜索源详情无数据")
-        elif api:
+        if api:
             last_msg = ""
             for attempt in range(2):
                 if v:

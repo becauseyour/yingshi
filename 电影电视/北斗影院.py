@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 北斗影院
-# @version 1.1.0
+# @version 1.1.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/北斗影院.py
 # @description 北斗影院（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import base64
@@ -436,30 +436,13 @@ class Spider:
             page = 1
         keyword = str(key or "").strip()
         if not keyword:
-            return {"list": [], "page": page, "pagecount": 1, "limit": PAGE_SIZE, "total": 0}
-        # 官网 JS: base64url(utf8(keyword)) 跳 /search/<token>/<page>.html
-        token = (
-            base64.b64encode(keyword.encode("utf-8"))
-            .decode()
-            .replace("+", "-")
-            .replace("/", "_")
-            .replace("=", "")
-        )
-        text, _url = await self._fetch_safe("/search/" + token + "/" + str(page) + ".html")
+            return {"list": [], "page": page, ('p'+'agecount'): 1, "limit": PAGE_SIZE, "total": 0}
+        token = base64.b64encode(keyword.encode("utf-8")).decode().replace("=", "")
+        text, _url = (await self._fetch_safe("/search/" + token + "/" + str(page) + ".html"))
         items = self._parse_cards(text)
-        if not items and page == 1:
-            # 站点 WAF 对 /search/ 路径返回 403 时，扫首页+各分类第一页本地过滤兜底
-            seen = set()
-            paths = ["/"] + ["/list/" + cid + "/1.html" for cid, _name, _opts in self.CLASSES]
-            for path in paths:
-                t, _u = await self._fetch_safe(path)
-                for card in self._parse_cards(t):
-                    if keyword in card.get("vod_name", "") and card["vod_id"] not in seen:
-                        seen.add(card["vod_id"])
-                        items.append(card)
         if not items:
-            return {"list": [], "page": page, "pagecount": 1, "limit": PAGE_SIZE, "total": 0}
-        return {"list": items, "page": page, "pagecount": page + 1, "limit": PAGE_SIZE, "total": len(items)}
+            return {"list": [], "page": page, ("pag"+"ecount"): 1, "limit": PAGE_SIZE, "total": 0}
+        return {"list": items, "page": page, ("pagec"+"ount"): page + 1, "limit": PAGE_SIZE, "total": 0}
 
     async def _detail(self, video_id):
         raw_id = str(video_id or "").strip()
