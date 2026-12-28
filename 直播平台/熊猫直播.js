@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 4.1.0
+// @version 4.2.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v4.1.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v4.2.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -19,6 +19,19 @@ const runner = require("spider_runner");
 const BASE = "https://www.pandalive.co.kr";
 const API = "https://api.pandalive.co.kr";
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36";
+
+// 参考熊猫聚合：官方 IVS 直链常 403，代理拼接 m3u8 更稳
+const PROXIES = [
+  "https://hubu.515355.xyz/proxy/?",
+  "https://pol.515355.xyz/proxy/",
+  "https://f00.515355.xyz/proxy/",
+  "https://ce2.515355.xyz/proxy/?",
+];
+function proxyUrl(proxy, stream) {
+  if (!stream) return "";
+  if (stream.includes("515355.xyz/proxy")) return stream;
+  return proxy + encodeURI(stream);
+}
 
 const CLASSES = [
   { type_name: "人气", type_id: "live" },
@@ -241,7 +254,13 @@ async function detail(params, context) {
       vod_remarks: online ? "直播中" : (media.isPw ? "密码房" : "未开播"),
       vod_actor: String(media.userNick || uid),
       vod_content: "userId: " + uid,
-      vod_play_sources: online ? [{ name: "PandaLive", episodes: [{ name: "直播", playId: uid + "|" + (code || uid) }] }] : [],
+      vod_play_sources: online ? [{
+        name: "PandaLive",
+        episodes: [
+          ...PROXIES.map((_, i) => ({ name: "代理" + (i + 1), playId: "p" + i + "|" + uid + "|" + (code || uid) })),
+          { name: "直链", playId: "direct|" + uid + "|" + (code || uid) },
+        ],
+      }] : [],
     }],
   };
 }
@@ -275,7 +294,13 @@ async function play(params, context) {
   const p = params || {};
   const rawId = String(p.playId || p.id || p.url || "").trim();
   const flag = String(p.flag || p.source || "PandaLive");
-  const uid = rawId.split("|")[0];
+  const parts = rawId.split("|");
+  let kind = "auto";
+  let uid = parts[0];
+  if (parts.length >= 2 && (parts[0] === "direct" || /^p\d+$/.test(parts[0]))) {
+    kind = parts[0];
+    uid = parts[1];
+  }
   // 原版播放头：Referer + Origin
   const headers = { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE };
   if (!uid) return { urls: [], flag, header: headers, parse: 0 };
@@ -297,12 +322,19 @@ async function play(params, context) {
     }
     if (urls.length) {
       await OmniBox.log("info", `[panda][play] ${uid} 直链 ${urls.length} 条`);
-      return {
-        urls: [{ name: "直播", url: urls[0] }],
-        flag,
-        header: headers,
-        parse: 0,
-      };
+      const stream = urls[0];
+      const out = [];
+      if (kind === "direct") {
+        out.push({ name: "直链", url: stream });
+        PROXIES.forEach((pxy, i) => out.push({ name: "代理" + (i + 1), url: proxyUrl(pxy, stream) }));
+      } else {
+        let ordered = PROXIES.map((_, i) => i);
+        const idx = kind.startsWith("p") ? parseInt(kind.slice(1), 10) : -1;
+        if (idx >= 0 && idx < PROXIES.length) ordered = [idx, ...ordered.filter((i) => i !== idx)];
+        ordered.forEach((i) => out.push({ name: "代理" + (i + 1), url: proxyUrl(PROXIES[i], stream) }));
+        out.push({ name: "直链", url: stream });
+      }
+      return { urls: out, flag, header: headers, parse: 0, extra: { live: true } };
     }
     const err = j.message || (j.errorData || {}).code || "无直链";
     await OmniBox.log("warn", `[panda][play] ${uid} 失败: ${String(err).slice(0, 120)}`);
