@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.3.1
+# @version 1.3.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.py
 # @description PandaLive 直播源（OmniBox）：实时同步在线直播间；会话 Cookie 自动维护；play 取 PlayList.hls 多线路
 
 """
-熊猫直播 (PandaLive) — OmniBox v1.3.1
+熊猫直播 (PandaLive) — OmniBox v1.3.2
 
 站点: https://www.pandalive.co.kr
 列表: POST /v1/live
@@ -544,9 +544,10 @@ async def play(params, context):
         m3u8_list = _extract_all_m3u8(j)
         m3u8 = m3u8_list[0] if m3u8_list else ""
 
+        # IVS 直链校验 Origin 头：无 Origin 返回 403，带 Referer 同样 403，
+        # 必须只给 Origin + UA（实测 origin-only 200，origin+referer 403）
         headers = {
             "User-Agent": UA,
-            "Referer": BASE + "/",
             "Origin": BASE,
         }
 
