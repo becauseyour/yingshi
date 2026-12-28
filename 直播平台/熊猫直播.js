@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 3.2.0
+// @version 3.3.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v3.2.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v3.3.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -232,7 +232,13 @@ async function detail(params, context) {
       vod_name: uid,
       vod_pic: "",
       vod_remarks: "直播中",
-      vod_play_sources: [{ name: "PandaLive", episodes: [{ name: "直播", playId: uid }] }],
+      vod_play_sources: [{
+        name: "PandaLive",
+        episodes: [
+          { name: "直播", playId: uid },
+          { name: "官网网页", playId: "web:" + uid },
+        ],
+      }],
     }],
   };
 }
@@ -264,8 +270,13 @@ async function search(params, context) {
 
 async function play(params, context) {
   const p = params || {};
-  const uid = String(p.playId || p.id || p.url || "").trim().split("|")[0];
+  const rawId = String(p.playId || p.id || p.url || "").trim();
   const flag = String(p.flag || p.source || "PandaLive");
+  if (rawId.startsWith("web:")) {
+    const wuid = rawId.slice(4).split("|")[0];
+    return { urls: [{ name: "官网网页", url: `${BASE}/play/${encodeURIComponent(wuid)}` }], flag, header: { "User-Agent": UA }, parse: 1 };
+  }
+  const uid = rawId.split("|")[0];
   const headers = { "User-Agent": UA, "Origin": BASE };
   if (!uid) return { urls: [], flag, header: headers, parse: 0 };
   try {
