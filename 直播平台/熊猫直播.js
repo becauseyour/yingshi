@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 4.2.0
+// @version 4.3.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v4.2.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v4.3.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -254,13 +254,14 @@ async function detail(params, context) {
       vod_remarks: online ? "直播中" : (media.isPw ? "密码房" : "未开播"),
       vod_actor: String(media.userNick || uid),
       vod_content: "userId: " + uid,
-      vod_play_sources: online ? [{
+      vod_play_sources: [{
         name: "PandaLive",
         episodes: [
+          { name: "官网网页", playId: "web|" + uid + "|" + (code || uid) },
           ...PROXIES.map((_, i) => ({ name: "代理" + (i + 1), playId: "p" + i + "|" + uid + "|" + (code || uid) })),
           { name: "直链", playId: "direct|" + uid + "|" + (code || uid) },
         ],
-      }] : [],
+      }],
     }],
   };
 }
@@ -297,12 +298,15 @@ async function play(params, context) {
   const parts = rawId.split("|");
   let kind = "auto";
   let uid = parts[0];
-  if (parts.length >= 2 && (parts[0] === "direct" || /^p\d+$/.test(parts[0]))) {
+  if (parts.length >= 2 && (parts[0] === "direct" || parts[0] === "web" || /^p\d+$/.test(parts[0]))) {
     kind = parts[0];
     uid = parts[1];
   }
   // 原版播放头：Referer + Origin
   const headers = { "User-Agent": UA, "Referer": BASE + "/", "Origin": BASE };
+  if (kind === "web") {
+    return { urls: [{ name: "官网网页", url: `${BASE}/play/${encodeURIComponent(uid)}` }], flag, header: headers, parse: 1 };
+  }
   if (!uid) return { urls: [], flag, header: headers, parse: 0 };
   try {
     const form = `action=watch&userId=${encodeURIComponent(uid)}&password=&shareLinkType=`;
