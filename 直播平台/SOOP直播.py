@@ -1,25 +1,29 @@
 # -*- coding: utf-8 -*-
 # @name SOOP直播
-# @version 1.1.1
+# @version 1.2.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/SOOP直播.py
-# @description SOOP(原 AfreecaTV) 直播源（OmniBox）：仅展示在线直播间；m 端列表 + player_live_api 取 m3u8
+# @description SOOP(原 AfreecaTV) 直播源（OmniBox）：实时同步全部在线直播间（真分页）；官方搜索；player_live_api 取 m3u8 多 CDN
 
 """
-SOOP Live — OmniBox v1.1.1
+SOOP Live — OmniBox v1.2.0
 官网: https://www.sooplive.com
-列表: https://api.m.sooplive.com/broad/a/list
+列表: POST https://api.m.sooplive.com/broad/a/items2 (theme_id=all&current_page=N，真分页)
+搜索: POST https://sch.sooplive.com/api.php (m=bjList)
 播放: live.sooplive.com/afreeca/player_live_api.php + broad_stream_assign
 vod_id 格式: {user_id}|{broad_no}
 说明: 列表/搜索/详情均只保留当前在播房间
 """
 
 import json
+import re
+import time
 from urllib.parse import quote, urlencode
 
 from spider_runner import OmniBox, run
 
 HOST = "https://www.sooplive.com"
-API_LIST = "https://api.m.sooplive.com/broad/a/list"
+API_LIST = "https://api.m.sooplive.com/broad/a/items2"
+API_SEARCH = "https://sch.sooplive.com/api.php"
 PLAYER_API = "https://live.sooplive.com/afreeca/player_live_api.php"
 STREAM_MGR = "https://livestream-manager.sooplive.com"
 PLAY_HOST = "https://play.sooplive.com"
@@ -38,6 +42,43 @@ CLASSES = [
     {"type_id": "hot", "type_name": "热门直播"},
     {"type_id": "all", "type_name": "全部直播"},
 ]
+
+_cookies = {}
+
+
+def _capture_cookies(res):
+    """收集 Set-Cookie，后续请求带上会话（OmniBox.request 不自动保存）。"""
+    try:
+        headers = (res or {}).get("headers") or {}
+        if isinstance(headers, (list, tuple)):
+            headers = {
+                str(k): v
+                for k, v in (i for i in headers if isinstance(i, (list, tuple)) and len(i) == 2)
+            }
+        if not isinstance(headers, dict):
+            return
+        for key, value in headers.items():
+            if str(key).lower() != "set-cookie":
+                continue
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                for part in re.split(r",(?=[^;,=]+?=)", str(item)):
+                    m = re.match(r"\s*([^=;\s]+)=([^;]*)", part)
+                    if m and m.group(2):
+                        _cookies[m.group(1)] = m.group(2)
+    except Exception:
+        pass
+
+
+async def _request(url, opts):
+    headers = dict(opts.get("headers") or {})
+    if _cookies and "Cookie" not in headers:
+        headers["Cookie"] = "; ".join("%s=%s" % kv for kv in _cookies.items())
+    headers.setdefault("Accept-Encoding", "identity")
+    headers.setdefault("Connection", "close")
+    opts = dict(opts, headers=headers)
+    res = await OmniBox.request(url, opts)
+    _capture_cookies(res)
+    return res
 
 
 def _to_int(v, default=0):
@@ -89,11 +130,63 @@ def _parse_list(payload):
     data = (payload or {}).get("data") or {}
     items = []
     for g in data.get("groups") or []:
+        if g.get("content_type") not in (None, "live"):
+            continue
         for it in g.get("contents") or []:
             c = _card(it)
             if c:
                 items.append(c)
     return items, bool(data.get("has_more_list"))
+
+async def _list_page(page=1, theme="all"):
+    """实时分页列表：items2 theme_id=all&current_page=N（每页约 20，has_more_list 表示还有）。
+    缓存 20 秒且校验过期，避免列表冻住。"""
+    cache_key = "soop_list_v2_%s_%s" % (theme, page)
+    try:
+        cached = await OmniBox.getCache(cache_key)
+        if (
+            isinstance(cached, dict)
+            and isinstance(cached.get("list"), list)
+            and int(cached.get("expiresAt") or 0) > int(time.time())
+        ):
+            return cached["list"], bool(cached.get("has_more"))
+    except Exception:
+        pass
+    data = await _post_form(
+        API_LIST,
+        {"theme_id": theme, "group_id": "", "category_no": "", "current_page": page},
+        mobile=True,
+    )
+    videos, has_more = _parse_list(data)
+    # 按观看数排序（接口首位常有推广位）
+    def _views(v):
+        m = re.search(r"([\d.]+)万观看", v.get("vod_remarks") or "")
+        if m:
+            return float(m.group(1)) * 10000
+        m = re.search(r"(\d+)观看", v.get("vod_remarks") or "")
+        return int(m.group(1)) if m else 0
+    videos.sort(key=_views, reverse=True)
+    try:
+        await OmniBox.setCache(
+            cache_key,
+            {"expiresAt": int(time.time()) + 20, "list": videos, "has_more": has_more},
+        )
+    except Exception:
+        pass
+    return videos, has_more
+
+
+async def _top_live(pages=3):
+    seen, out = set(), []
+    for page in range(1, pages + 1):
+        videos, has_more = await _list_page(page=page, theme="all")
+        for v in videos:
+            if v["vod_id"] not in seen:
+                seen.add(v["vod_id"])
+                out.append(v)
+        if not has_more:
+            break
+    return out
 
 
 async def _get_json(url, mobile=True, timeout=12):
@@ -103,7 +196,7 @@ async def _get_json(url, mobile=True, timeout=12):
         "Referer": "https://m.sooplive.com/" if mobile else HOST + "/",
         "Origin": "https://m.sooplive.com" if mobile else HOST,
     }
-    res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": timeout})
+    res = await _request(url, {"method": "GET", "headers": headers, "timeout": timeout})
     body = res.get("body") or ""
     text = (body.decode("utf-8", "ignore") if isinstance(body, bytes) else str(body)).strip()
     if not text:
@@ -114,15 +207,15 @@ async def _get_json(url, mobile=True, timeout=12):
         return {}
 
 
-async def _post_form(url, form, timeout=12):
+async def _post_form(url, form, timeout=12, mobile=False):
     headers = {
-        "User-Agent": UA,
-        "Accept": "*/*",
-        "Referer": PLAY_HOST + "/",
-        "Origin": PLAY_HOST,
+        "User-Agent": UA_MOBILE if mobile else UA,
+        "Accept": "application/json, text/plain, */*" if mobile else "*/*",
+        "Referer": "https://m.sooplive.com/" if mobile else PLAY_HOST + "/",
+        "Origin": "https://m.sooplive.com" if mobile else PLAY_HOST,
         "Content-Type": "application/x-www-form-urlencoded",
     }
-    res = await OmniBox.request(
+    res = await _request(
         url,
         {"method": "POST", "headers": headers, "body": urlencode(form), "timeout": timeout},
     )
@@ -159,13 +252,13 @@ async def _resolve_m3u8(user_id, broad_no):
     if not ch or str(ch.get("RESULT")) not in ("1", "1.0", "True"):
         # RESULT 有时缺失但有 BNO
         if not ch.get("BNO") and not ch.get("TS"):
-            return "", ch
+            return [], ch
     aid_ch = await _player_channel(user_id, broad_no, "aid", "original")
     aid = (aid_ch.get("AID") or "").strip()
     rmd = (ch.get("RMD") or STREAM_MGR).rstrip("/")
     bno = str(ch.get("BNO") or broad_no)
 
-    view_url = ""
+    view_urls = []
     for cdn in ("gcp_cdn", "gs_cdn_pc_web", "gs_cdn_mobile_web"):
         try:
             assign = "%s/broad_stream_assign.html?return_type=%s&broad_key=%s-common-master-hls" % (
@@ -173,7 +266,7 @@ async def _resolve_m3u8(user_id, broad_no):
                 cdn,
                 bno,
             )
-            res = await OmniBox.request(
+            res = await _request(
                 assign,
                 {
                     "method": "GET",
@@ -191,52 +284,55 @@ async def _resolve_m3u8(user_id, broad_no):
                 continue
             info = json.loads(text)
             view_url = (info.get("view_url") or info.get("viewurl") or "").strip()
-            if view_url:
-                break
+            if view_url and view_url not in view_urls:
+                view_urls.append(view_url)
         except Exception:
             continue
 
-    if not view_url:
+    if not view_urls:
         # 退化：TS 字段（部分地区可能 403）
-        view_url = (ch.get("TS") or "").strip()
+        ts = (ch.get("TS") or "").strip()
+        if ts:
+            view_urls.append(ts)
 
-    if view_url and aid:
-        view_url = view_url + ("&" if "?" in view_url else "?") + "aid=" + aid
-    return view_url, ch
+    if aid:
+        view_urls = [
+            u + ("&" if "?" in u else "?") + "aid=" + aid for u in view_urls
+        ]
+    return view_urls, ch
 
 
 async def home(params, context):
     try:
         await OmniBox.log("info", "[home] from=%s" % (context or {}).get("from", "web"))
-        data = await _get_json(API_LIST)
-        videos, _ = _parse_list(data)
-        return {"class": CLASSES, "list": videos, "filters": {}}
+        videos = await _top_live(pages=3)
+        return {"class": CLASSES, "list": videos[:48], "filters": {}}
     except Exception as e:
         await OmniBox.log("error", "[home] 失败: %s" % e)
         return {"class": CLASSES, "list": [], "filters": {}}
-
 
 async def category(params, context):
     try:
         tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or (params or {}).get("type_id") or "hot")
         page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
         await OmniBox.log("info", "[category] %s page=%s" % (tid, page))
-        # 接口 page_no 目前返回同一批热门；仍带上参数便于后续兼容
-        url = "%s?page_no=%s&order_type=view_cnt" % (API_LIST, page)
-        data = await _get_json(url)
-        videos, has_more = _parse_list(data)
-        pagecount = page + 1 if has_more or len(videos) >= 15 else page
+        if tid == "hot" and page == 1:
+            videos, _ = await _list_page(page=1, theme="hot")
+            if not videos:
+                videos, _ = await _list_page(page=1, theme="all")
+            return {"list": videos, "page": 1, "pagecount": 1, "limit": len(videos), "total": len(videos)}
+        # 全部直播：真分页，每页约 20 个实时在线房间
+        videos, has_more = await _list_page(page=page, theme="all")
         return {
             "list": videos,
             "page": page,
-            "pagecount": pagecount,
+            "pagecount": page + 1 if has_more else page,
             "limit": 20,
-            "total": pagecount * 20,
+            "total": (page + 1) * 20 if has_more else page * 20,
         }
     except Exception as e:
         await OmniBox.log("error", "[category] 失败: %s" % e)
         return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 20}
-
 
 async def detail(params, context):
     try:
@@ -249,17 +345,13 @@ async def detail(params, context):
         else:
             # 仅 BJ id：从列表里找当前直播
             user_id, broad_no = raw, ""
-            data = await _get_json(API_LIST)
-            for it in _parse_list(data)[0]:
-                if it["vod_id"].startswith(user_id + "|"):
-                    broad_no = it["vod_id"].split("|", 1)[1]
-                    break
         if not user_id:
             return {"list": []}
 
-        ch = {}
-        if broad_no:
-            ch = await _player_channel(user_id, broad_no, "live")
+        # bno 为空或已过期时，player 接口按 bid 自动返回当前直播
+        ch = await _player_channel(user_id, broad_no, "live")
+        if str(ch.get("RESULT")) in ("-1", "0", "False") and broad_no:
+            ch = await _player_channel(user_id, "", "live")
         title = str(ch.get("TITLE") or ch.get("BTITLE") or user_id).strip()
         nick = str(ch.get("BJNICK") or user_id).strip()
         bno = str(ch.get("BNO") or broad_no or "").strip()
@@ -303,33 +395,55 @@ async def search(params, context):
         key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
         page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
         if not key:
-            return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 20}
-        await OmniBox.log("info", "[search] %s" % key)
-        # 官方搜索 API 不稳定：用热门列表本地过滤 + 按 BJ id 直查
-        data = await _get_json(API_LIST)
-        videos, _ = _parse_list(data)
-        key_l = key.lower()
-        filtered = [
-            v
-            for v in videos
-            if key_l in (v.get("vod_name") or "").lower() or key_l in (v.get("vod_id") or "").lower()
-        ]
-        # 若关键词像 BJ id，从列表匹配 user_id
-        if not filtered and key.isalnum():
-            for v in videos:
-                if v["vod_id"].startswith(key + "|"):
-                    filtered.append(v)
+            return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 15}
+        await OmniBox.log("info", "[search] %s page=%s" % (key, page))
+        # 官方 BJ 搜索（sch.sooplive.com/api.php m=bjList）
+        data = await _post_form(
+            API_SEARCH,
+            {
+                "m": "bjList",
+                "v": "2.0",
+                "w": "webm",
+                "szKeyword": key,
+                "nPageNo": page,
+                "nListCnt": 15,
+                "isMobile": 1,
+            },
+            mobile=True,
+        )
+        result = []
+        groups = ((data or {}).get("data") or {}).get("groups") or []
+        for g in groups:
+            for it in g.get("contents") or []:
+                uid = str(it.get("user_id") or "").strip()
+                if not uid:
+                    continue
+                nick = str(it.get("user_nick") or uid).strip()
+                station = str(it.get("station_name") or "").strip()
+                result.append({
+                    "vod_id": uid,
+                    "vod_name": "[%s] %s" % (nick, station or uid),
+                    "vod_pic": str(it.get("thumbnail") or ""),
+                    "vod_remarks": "BJ搜索",
+                })
+        if not result and page == 1:
+            # 兜底：当前热门列表本地过滤
+            key_l = key.lower()
+            result = [
+                v for v in await _top_live(pages=3)
+                if key_l in (v.get("vod_name") or "").lower()
+                or key_l in (v.get("vod_id") or "").lower()
+            ]
         return {
-            "list": filtered,
+            "list": result,
             "page": page,
-            "pagecount": 1,
-            "limit": 20,
-            "total": len(filtered),
+            "pagecount": page + 1 if len(result) >= 15 else page,
+            "limit": 15,
+            "total": len(result),
         }
     except Exception as e:
         await OmniBox.log("error", "[search] 失败: %s" % e)
-        return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 20}
-
+        return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 15}
 
 async def play(params, context):
     try:
@@ -344,17 +458,13 @@ async def play(params, context):
         else:
             user_id, broad_no = play_id, ""
 
-        if not broad_no:
-            # 补全当前直播号
-            data = await _get_json(API_LIST)
-            for v in _parse_list(data)[0]:
-                if v["vod_id"].startswith(user_id + "|"):
-                    broad_no = v["vod_id"].split("|", 1)[1]
-                    break
-
-        url = ""
-        if user_id and broad_no:
-            url, _ch = await _resolve_m3u8(user_id, broad_no)
+        urls = []
+        if user_id:
+            urls, _ch = await _resolve_m3u8(user_id, broad_no)
+            if not urls and broad_no:
+                # broad_no 可能已过期（主播重开播），按 bid 取当前直播重试
+                urls, _ch = await _resolve_m3u8(user_id, "")
+        url = urls[0] if urls else ""
 
         headers = {
             "User-Agent": UA,
@@ -362,7 +472,10 @@ async def play(params, context):
             "Origin": PLAY_HOST,
         }
         return {
-            "urls": [{"name": "直播", "url": url}] if url else [],
+            "urls": [
+                {"name": "直播" if i == 0 else "备选%s" % i, "url": u}
+                for i, u in enumerate(urls)
+            ],
             "flag": flag,
             "header": headers,
             "parse": 0 if url else 1,
