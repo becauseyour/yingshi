@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 4.4.0
+// @version 4.5.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v4.4.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v4.5.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -13,6 +13,7 @@
  */
 
 const https = require("https");
+const crypto = require("crypto");
 const OmniBox = require("omnibox_sdk");
 const runner = require("spider_runner");
 
@@ -70,8 +71,21 @@ function request(url, opts = {}) {
       "Referer": opts.referer || BASE + "/",
       "x-device-info": '{"t":"webPc","v":"1.0","ui":0}',
     }, opts.headers || {});
-    const cookieStr = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
-    if (cookieStr) headers.Cookie = cookieStr;
+    if (cookies.sessKey) {
+      // 环境变量提供的登录 Cookie
+      headers.Cookie = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
+    } else {
+      // 每次请求随机游客 Cookie（实测服务端接受随机 sessKey）
+      headers.Cookie = [
+        "sessKey=" + crypto.randomUUID(),
+        "partner=pandatv",
+        "userLoginYN=N",
+        "appInstallPopUpYN=Y",
+        "canary_id=" + crypto.randomBytes(16).toString("hex"),
+        "pl_locale=ko",
+        "tk_id=" + crypto.randomUUID(),
+      ].join("; ");
+    }
     const req = https.request({
       hostname: u.hostname,
       path: u.pathname + u.search,
