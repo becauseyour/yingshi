@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
 # @name 1024吃瓜
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/1024吃瓜.py
 # @description 1024吃瓜（OmniBox）：HTML 卡片解析 + DPlayer m3u8 直链
 
+import html as _html
 import json
 import re
 from urllib.parse import quote, unquote
@@ -76,7 +77,7 @@ def _clean(s):
     if not s:
         return ""
     s = re.sub(r"<[^>]+>", "", s)
-    s = s.replace("&", "&").replace("<", "<").replace(">", ">").replace(""", '"')
+    s = _html.unescape(s)
     return re.sub(r"\s+", " ", s).strip()
 
 
@@ -173,7 +174,7 @@ async def category(params, context):
         path = ("/category/%s/%d/" % (tid, page)) if page > 1 else ("/category/%s/" % tid)
     html = await _get(path)
     items = _parse_cards(html)
-    return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= PAGE_SIZE else 0), "total": len(items)}
+    return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= PAGE_SIZE else 0), "limit": PAGE_SIZE, "total": len(items)}
 
 
 async def search(params, context):
@@ -204,7 +205,7 @@ async def detail(params, context):
     title = "热点 " + aid
     tm = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", html, re.I)
     if tm:
-        title = _clean(tm.group(1))
+        title = _clean(tm.group(1)) or title
     pic = ""
     om = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html, re.I)
     if om:
@@ -232,18 +233,19 @@ async def detail(params, context):
 async def play(params, context):
     p = params or {}
     pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
+    flag = str(p.get("flag") or p.get("source") or "1024")
     headers = {"User-Agent": UA, "Referer": HOST + "/"}
     if not pid:
-        return {"urls": [], "parse": 0, "header": headers}
+        return {"urls": [], "flag": flag, "parse": 0, "header": headers}
     if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
-        return {"urls": [{"name": "play", "url": pid}], "parse": 0, "header": headers}
+        return {"urls": [{"name": "play", "url": pid}], "flag": flag, "parse": 0, "header": headers}
     if pid.startswith("fetch@@"):
         aid = pid.split("@@", 1)[-1]
         html = await _get("/archives/%s/" % aid)
         streams = _extract_streams(html)
         if streams:
-            return {"urls": [{"name": "play", "url": streams[0]}], "parse": 0, "header": headers}
-    return {"urls": [], "parse": 0, "header": headers}
+            return {"urls": [{"name": "play", "url": streams[0]}], "flag": flag, "parse": 0, "header": headers}
+    return {"urls": [], "flag": flag, "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":

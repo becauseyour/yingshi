@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫聚合
-# @version 1.2.0
+# @version 1.2.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫聚合.py
 # @description PandaLive 聚合源：代理+直链；播放时按 uid 刷新 m3u8
 
 """
-熊猫聚合 — OmniBox v1.0.0
+熊猫聚合 — OmniBox v1.2.1
 
 来源脚本: TG @tvshare23 类 T3 Spider 适配
 数据: https://5721004.xyz/player/list.m3u + list.json
@@ -45,6 +45,13 @@ CLASSES = [
     {"type_id": "recorded", "type_name": "录播"},
     {"type_id": "live", "type_name": "直播"},
 ]
+
+
+def _int(v):
+    try:
+        return int(float(v))
+    except (ValueError, TypeError):
+        return 0
 
 
 def _page(v):
@@ -189,8 +196,8 @@ async def _load_list():
                 "_isRecorded": bool(meta.get("is_recorded")),
                 "_isFan": bool(meta.get("is_fan")) or v_type == "fan",
                 "_user_count": user_count,
-                "_score": int(match.get("totalScoreCnt") or 0),
-                "_bookmark": int(match.get("bookmarkCnt") or 0),
+                "_score": _int(match.get("totalScoreCnt") or 0),
+                "_bookmark": _int(match.get("bookmarkCnt") or 0),
                 "_stream": meta.get("url") or "",
             }
         )
@@ -232,7 +239,7 @@ def _card(v):
 async def home(params, context):
     try:
         all_data = await _load_list()
-        cards = [_card(v) for v in all_data[:40]]
+        cards = [_card(v) for v in _filter_sort(all_data, "all")[:40]]
         await OmniBox.log("info", "[熊猫聚合][home] n=%s" % len(all_data))
         return {"class": CLASSES, "list": cards, "filters": {}}
     except Exception as e:
@@ -274,7 +281,7 @@ async def search(params, context):
         or (params or {}).get("key")
         or ""
     ).strip()
-    page = _page((params or {}).get("page") or 1)
+    page = _page((params or {}).get("page") or (params or {}).get("pg") or 1)
     if not key:
         return {"list": [], "page": page, "pagecount": 0, "total": 0}
     try:
@@ -301,7 +308,7 @@ async def search(params, context):
 async def detail(params, context):
     p = params or {}
     vid = str(
-        p.get("videoId") or p.get("vodId") or p.get("id") or p.get("ids") or ""
+        p.get("videoId") or p.get("vodId") or p.get("vod_id") or p.get("id") or p.get("ids") or ""
     ).strip()
     if not vid:
         return {"list": []}
@@ -393,11 +400,13 @@ async def play(params, context):
     play_id = str(
         (params or {}).get("playId")
         or (params or {}).get("id")
+        or (params or {}).get("url")
         or (params or {}).get("videoId")
         or ""
     ).strip()
+    flag = str((params or {}).get("flag") or (params or {}).get("source") or "熊猫聚合")
     if not play_id:
-        return {"urls": [], "parse": 0, "header": HEADERS}
+        return {"urls": [], "flag": flag, "parse": 0, "header": HEADERS}
     try:
         kind, uid = "auto", play_id
         if "|" in play_id:
@@ -412,7 +421,7 @@ async def play(params, context):
 
         if not stream.startswith("http"):
             await OmniBox.log("warn", "[熊猫聚合][play] 无流 uid=%s" % (uid or play_id))
-            return {"urls": [], "parse": 0, "header": HEADERS}
+            return {"urls": [], "flag": flag, "parse": 0, "header": HEADERS}
 
         urls = []
         if kind == "direct":
@@ -438,13 +447,15 @@ async def play(params, context):
         )
         return {
             "urls": urls,
+            "flag": flag,
             "parse": 0,
             "header": HEADERS,
             "extra": {"live": True},
         }
     except Exception as e:
         await OmniBox.log("error", "[熊猫聚合][play] %s" % e)
-        return {"urls": [], "parse": 0, "header": HEADERS}
+        return {"urls": [], "flag": flag, "parse": 0, "header": HEADERS}
 
 
-run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
+if __name__ == "__main__":
+    run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

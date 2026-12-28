@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.2.0
+# @version 1.2.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.py
 # @description PandaLive 直播源（OmniBox）：仅展示在线直播间；play 用 action=watch&userId 取 PlayList.hls
 
 """
-熊猫直播 (PandaLive) — OmniBox v1.2.0
+熊猫直播 (PandaLive) — OmniBox v1.2.1
 
 站点: https://www.pandalive.co.kr
 列表: POST /v1/live
@@ -90,7 +90,8 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N"):
                 "timeout": 10,
             },
         )
-        text = res.get("body") or ""
+        _b = res.get("body") or ""
+        text = _b.decode("utf-8", "ignore") if isinstance(_b, bytes) else str(_b)
         j = json.loads(text) if text.strip().startswith("{") else {}
         if isinstance(j, dict) and isinstance(j.get("list"), list):
             return j
@@ -197,7 +198,8 @@ async def _live_play(user_id, play_code=""):
             f"{API}/v1/live/play",
             {"method": "POST", "headers": headers, "body": form, "timeout": 12},
         )
-        text = res.get("body") or ""
+        _b = res.get("body") or ""
+        text = _b.decode("utf-8", "ignore") if isinstance(_b, bytes) else str(_b)
         if text.strip().startswith("{"):
             j = json.loads(text)
             if _extract_m3u8(j) or j.get("result") is True:
@@ -223,7 +225,8 @@ async def _live_play(user_id, play_code=""):
                 f"{API}/v1/live/play",
                 {"method": "POST", "headers": headers2, "body": body, "timeout": 12},
             )
-            text = res.get("body") or ""
+            _b = res.get("body") or ""
+            text = _b.decode("utf-8", "ignore") if isinstance(_b, bytes) else str(_b)
             if text.strip().startswith("{"):
                 return json.loads(text)
         except Exception as e:
@@ -302,8 +305,8 @@ async def home(params, context):
 
 async def category(params, context):
     try:
-        tid = str((params or {}).get("categoryId") or "live")
-        page = _to_int((params or {}).get("page"), 1) or 1
+        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or (params or {}).get("type_id") or "live")
+        page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
         order_by, only_new = _tid_to_sort(tid)
         await OmniBox.log("info", "[category] %s page=%s" % (tid, page))
         if page == 1:
@@ -333,7 +336,7 @@ async def category(params, context):
 
 async def detail(params, context):
     try:
-        vid = str((params or {}).get("videoId") or "").strip()
+        vid = str((params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("vod_id") or "").strip()
         if not vid:
             return {"list": []}
         await OmniBox.log("info", "[detail] %s" % vid)
@@ -353,7 +356,7 @@ async def detail(params, context):
         is_live = media.get("isLive")
         is_pw = media.get("isPw")
         # 详情也只在真正在播时给播放源
-        online = bool(is_live) and not is_pw
+        online = _is_online(media) if is_live is not None else False
         if is_live is None:
             online = bool(_extract_m3u8(j)) and not is_pw
         remarks = "直播中" if online else ("密码房" if is_pw else "未开播")
@@ -382,7 +385,7 @@ async def detail(params, context):
 
 async def search(params, context):
     try:
-        key = str((params or {}).get("keyword") or (params or {}).get("wd") or "").strip()
+        key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
         if not key:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 0}
         await OmniBox.log("info", "[search] %s" % key)
@@ -430,8 +433,8 @@ async def search(params, context):
 
 async def play(params, context):
     try:
-        vid = str((params or {}).get("playId") or "").strip()
-        flag = str((params or {}).get("flag") or "play")
+        vid = str((params or {}).get("playId") or (params or {}).get("id") or (params or {}).get("url") or "").strip()
+        flag = str((params or {}).get("flag") or (params or {}).get("source") or "play")
         if not vid:
             raise ValueError("playId 为空")
         await OmniBox.log("info", "[play] %s" % vid)

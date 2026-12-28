@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 斗鱼直播
-# @version 1.1.0
+# @version 1.1.1
 # @description 斗鱼直播 OmniBox 源：仅展示在线直播间；修复详情 videoId / 播放取流
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/斗鱼.py
 import hashlib
@@ -38,9 +38,16 @@ def _page(v):
         return 1
 
 
+def _ol(v):
+    try:
+        return float(v)
+    except (ValueError, TypeError):
+        return 0
+
+
 def _rid(params):
     p = params or {}
-    for k in ("videoId", "vodId", "playId", "id", "ids"):
+    for k in ("videoId", "vodId", "vod_id", "playId", "id", "ids", "url"):
         v = str(p.get(k) or "").strip()
         if v:
             return v.split("|")[0].strip()
@@ -91,10 +98,10 @@ def _room_item(item):
     rid = str(item.get("rid") or item.get("room_id") or "").strip()
     if not rid:
         return None
-    title = (item.get("rn") or item.get("room_name") or item.get("nn") or "").strip()
+    title = str(item.get("rn") or item.get("room_name") or item.get("nn") or "").strip()
     if not title:
         title = item.get("nn") or rid
-    pic = item.get("rs16") or item.get("room_src") or item.get("av") or ""
+    pic = str(item.get("rs16") or item.get("room_src") or item.get("av") or "")
     if pic and not pic.startswith("http"):
         if pic.startswith("//"):
             pic = "https:" + pic
@@ -210,16 +217,16 @@ async def home(params, context):
         rl = (data.get("data") or {}).get("rl") or []
         cards = []
         for it in rl[:48]:
-            if int(it.get("ol") or 0) <= 0:
+            if _ol(it.get("ol")) <= 0:
                 continue
             card = _room_item(it)
             if card:
                 cards.append(card)
         await OmniBox.log("info", "[斗鱼][home] list=%s" % len(cards))
-        return {"class": CLASSES, "list": cards}
+        return {"class": CLASSES, "list": cards, "filters": {}}
     except Exception as e:
         await OmniBox.log("error", "[斗鱼][home] %s" % e)
-        return {"class": CLASSES, "list": []}
+        return {"class": CLASSES, "list": [], "filters": {}}
 
 
 async def category(params, context):
@@ -237,7 +244,7 @@ async def category(params, context):
         rl = d.get("rl") or []
         cards = []
         for it in rl:
-            if int(it.get("ol") or 0) <= 0:
+            if _ol(it.get("ol")) <= 0:
                 continue
             card = _room_item(it)
             if card:
@@ -319,7 +326,7 @@ async def detail(params, context):
     try:
         room = await _room_info(rid)
         title = room.get("room_name") or room.get("rn") or ("斗鱼直播间 %s" % rid)
-        pic = room.get("room_src") or room.get("room_pic") or ""
+        pic = str(room.get("room_src") or room.get("room_pic") or "")
         if pic.startswith("//"):
             pic = "https:" + pic
         online = _fmt_online(room.get("online") or room.get("hn") or 0)
@@ -362,8 +369,9 @@ async def detail(params, context):
 
 async def play(params, context):
     rid = _rid(params)
+    flag = str((params or {}).get("flag") or (params or {}).get("source") or "斗鱼直播")
     if not rid:
-        return {"urls": [], "parse": 0, "header": {}}
+        return {"urls": [], "flag": flag, "parse": 0, "header": {}}
     headers = {"User-Agent": UA, "Referer": HOST + "/" + rid}
     try:
         room = await _room_info(rid)
@@ -376,6 +384,7 @@ async def play(params, context):
             await OmniBox.log("info", "[斗鱼][play] got stream rid=%s" % rid)
             return {
                 "urls": [{"name": "直播", "url": url}],
+                "flag": flag,
                 "parse": 0,
                 "header": headers,
             }
@@ -388,6 +397,7 @@ async def play(params, context):
                 {"name": "移动网页", "url": mobile},
                 {"name": "电脑网页", "url": HOST + "/" + rid},
             ],
+            "flag": flag,
             "parse": 1,
             "header": headers,
         }
@@ -395,9 +405,11 @@ async def play(params, context):
         await OmniBox.log("error", "[斗鱼][play] %s" % e)
         return {
             "urls": [{"name": "移动网页", "url": "https://m.douyu.com/%s" % rid}],
+            "flag": flag,
             "parse": 1,
             "header": headers,
         }
 
 
-run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
+if __name__ == "__main__":
+    run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
