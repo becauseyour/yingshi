@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.3.2
+# @version 1.3.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.py
 # @description PandaLive 直播源（OmniBox）：实时同步在线直播间；会话 Cookie 自动维护；play 取 PlayList.hls 多线路
 
 """
-熊猫直播 (PandaLive) — OmniBox v1.3.2
+熊猫直播 (PandaLive) — OmniBox v1.3.3
 
 站点: https://www.pandalive.co.kr
 列表: POST /v1/live
@@ -143,7 +143,7 @@ async def _list_live(page=1, page_size=40, order_by="user", only_new="N", _retry
                     if method == "POST"
                     else None
                 ),
-                "timeout": 12,
+                "timeout": 8,
             }
             if payload is not None:
                 opts["body"] = payload
@@ -396,7 +396,9 @@ async def home(params, context):
             {"type_name": "新秀", "type_id": "live_newbj"},
             {"type_name": "最新", "type_id": "live_new"},
         ]
-        items = await _list_aggregate(order_by="user", only_new="N")
+        # 首页只拉第一页（100 个取前 48），避免聚合全部页超时导致进不去
+        first = await _list_live(page=1, page_size=100, order_by="user", only_new="N")
+        items = [it for it in (first.get("list") or []) if not it.get("isPw") and _is_online(it)]
         videos = [v for v in (_to_vod(it) for it in items[:60]) if v]
         return {"class": classes, "list": videos[:48], "filters": {}}
     except Exception as e:
@@ -410,13 +412,31 @@ async def category(params, context):
         page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
         order_by, only_new = _tid_to_sort(tid)
         await OmniBox.log("info", "[category] %s page=%s" % (tid, page))
-        items = await _list_aggregate(order_by=order_by, only_new=only_new)
-        total = len(items)
         page_size = 60
+        need = page * page_size
+        seen, items, total, api_page = set(), [], 0, 1
+        while len(items) < need and api_page <= 6:
+            j = await _list_live(page=api_page, page_size=100, order_by=order_by, only_new=only_new)
+            lst = j.get("list") or []
+            if not lst:
+                break
+            total = _to_int((j.get("page") or {}).get("total"), total) or total
+            for it in lst:
+                if not isinstance(it, dict) or it.get("isPw") or not _is_online(it):
+                    continue
+                key = str(it.get("userId") or it.get("code") or "")
+                if not key or key in seen:
+                    continue
+                seen.add(key)
+                items.append(it)
+            if len(lst) < 100:
+                break
+            api_page += 1
+        if not total:
+            total = len(items)
         pagecount = max(1, (total + page_size - 1) // page_size)
         page = min(page, pagecount)
-        items = items[(page - 1) * page_size: page * page_size]
-        videos = [v for v in (_to_vod(it) for it in items) if v]
+        videos = [v for v in (_to_vod(it) for it in items[(page - 1) * page_size: page * page_size]) if v]
         return {
             "list": videos,
             "page": page,
@@ -426,8 +446,7 @@ async def category(params, context):
         }
     except Exception as e:
         await OmniBox.log("error", "[category] 失败: %s" % e)
-        return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 40}
-
+        return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 60}
 
 async def detail(params, context):
     try:
