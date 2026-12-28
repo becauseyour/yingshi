@@ -1,10 +1,10 @@
 // @name 熊猫直播
-// @version 3.3.0
+// @version 3.4.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫直播.js
 // @description PandaLive 直播源（OmniBox JS 版）：只用官方接口 api.pandalive.co.kr，列表 /v1/live，播放 /v1/live/play
 
 /**
- * 熊猫直播 (PandaLive) — OmniBox JS v3.3.0
+ * 熊猫直播 (PandaLive) — OmniBox JS v3.4.0
  * Python 版在部分 OmniBox 环境下 OmniBox.request 不通，改 JS 版用 https 直连（同斗鱼.js）。
  * 列表: POST https://api.pandalive.co.kr/v1/live
  * 播放: POST https://api.pandalive.co.kr/v1/live/play  action=watch&userId=
@@ -56,7 +56,7 @@ function request(url, opts = {}) {
       path: u.pathname + u.search,
       method: opts.method || "GET",
       headers,
-      timeout: opts.timeout || 10000,
+      timeout: opts.timeout || 6000,
     }, (res) => {
       captureCookies(res.headers);
       const chunks = [];
@@ -76,12 +76,12 @@ function request(url, opts = {}) {
 async function ensureSession(force) {
   if (sessionReady && !force) return;
   if (force) cookies = {};
-  try { await request(API + "/v1/member/app_token", { timeout: 8000 }); } catch (e) {}
+  try { await request(API + "/v1/member/app_token", { timeout: 4000 }); } catch (e) {}
   sessionReady = true;
 }
 
-async function post(path, form, referer) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+async function post(path, form, referer, attempts = 2) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     await ensureSession(attempt === 1);
     try {
       const res = await request(API + path, {
@@ -116,33 +116,32 @@ function guestWatchable(it) {
 async function listPage(page, limit, orderBy = "user", onlyNew = "N") {
   const offset = Math.max(0, (page - 1) * limit);
   const form = `orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=${limit}&offset=${offset}`;
-  // 1) 官方 api /v1/live（本身只返回游客可看的非成人房）
-  let j = await post("/v1/live", form);
-  if (!Array.isArray(j.list) || !j.list.length) {
-    // 2) 官方 api /v1/live/index（新版官网列表接口）
-    j = await post("/v1/live/index", form);
-  }
-  if (Array.isArray(j.list) && j.list.length) {
-    return {
-      list: j.list.filter(guestWatchable),
-      total: Number((j.page || {}).total || 0),
-    };
-  }
-  // 3) cache-api 游客接口：含成人房，拉全部页过滤后切片，保证游客能看的都在、不能看的都不出现
-  try {
-    const all = [];
-    for (let off = 0; off < 600; off += 100) {
-      const cj = await getJson(
-        `https://cache-api.pandalive.co.kr/v1/live/index?orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=100&offset=${off}&viewerType=GUEST`
-      );
-      const lst = Array.isArray(cj.list) ? cj.list : [];
-      all.push(...lst.filter(guestWatchable));
-      if (lst.length < 100) break;
+  // 记住上次能通的接口，下次直接用它，避免每次都从慢/不通的接口试起导致首页超时
+  let preferred = "";
+  try { preferred = (await OmniBox.getCache("panda_endpoint")) || ""; } catch (e) {}
+  const order = ["api", "index", "cache"].sort((a, b) => (a === preferred ? -1 : b === preferred ? 1 : 0));
+  for (const ep of order) {
+    try {
+      if (ep === "cache") {
+        const pages = await Promise.all([0, 100, 200, 300, 400].map((off) =>
+          getJson(`https://cache-api.pandalive.co.kr/v1/live/index?orderBy=${encodeURIComponent(orderBy)}&onlyNewBj=${onlyNew}&limit=100&offset=${off}&viewerType=GUEST`)
+            .catch(() => ({ list: [] }))
+        ));
+        const all = pages.flatMap((cj) => (Array.isArray(cj.list) ? cj.list : [])).filter(guestWatchable);
+        if (all.length) {
+          try { await OmniBox.setCache("panda_endpoint", "cache", 86400); } catch (e) {}
+          return { list: all.slice(offset, offset + limit), total: all.length };
+        }
+      } else {
+        const j = await post(ep === "api" ? "/v1/live" : "/v1/live/index", form, undefined, 1);
+        if (Array.isArray(j.list) && j.list.length) {
+          try { await OmniBox.setCache("panda_endpoint", ep, 86400); } catch (e) {}
+          return { list: j.list.filter(guestWatchable), total: Number((j.page || {}).total || 0) };
+        }
+      }
+    } catch (e) {
+      await OmniBox.log("warn", `[panda] 接口 ${ep} 失败: ${e.message}`);
     }
-    await OmniBox.log("info", `[panda] cache-api 游客可看共 ${all.length} 个`);
-    return { list: all.slice(offset, offset + limit), total: all.length };
-  } catch (e) {
-    await OmniBox.log("warn", "[panda] cache-api 失败: " + e.message);
   }
   return { list: [], total: 0 };
 }
