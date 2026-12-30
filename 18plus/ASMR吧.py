@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name ASMR吧
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/ASMR吧.py
 # @description ASMR吧（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -147,11 +147,12 @@ class Spider:
 
 """
 ==================================================
-@Spider Name : ASMR吧 (asmrba.com)
+@Spider Name : ASMR吧 (ufov8.com)
 @Description : ASMR吧 - WordPress Modown主题 ASMR视频站
               数据源：WP REST API (/wp-json/wp/v2/)
               视频源：B站嵌入 (Bilibili iframe)
-              分类：中文ASMR/日韩ASMR/欧美ASMR/ASMR资讯
+              分类：视频/国内ASMR/韩国ASMR/国外ASMR/女性向/精剪合集/白噪音
+              备注：原 asmrba.com DNS 已失效（SERVFAIL/lame delegation），改用 ufov8.com
 ==================================================
 """
 import sys
@@ -170,7 +171,7 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 class _SpiderImpl(Spider):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.host = "https://www.asmrba.com"
+        self.host = "https://www.ufov8.com"
         self.api_base = f"{self.host}/wp-json/wp/v2"
         self.session = None
         # 分类缓存: {id: name}
@@ -260,6 +261,30 @@ class _SpiderImpl(Spider):
         except Exception:
             pass
         return None, {}
+
+    def _fetch_text(self, url):
+        """抓取 HTML 页面（详情页 B站 iframe 不在 WP REST 正文里，需回源详情页）"""
+        try:
+            headers = {
+                "User-Agent": UA,
+                "Referer": self.host + "/",
+                "Accept": "text/html,application/xhtml+xml,*/*",
+            }
+            if self.session:
+                r = self.session.get(url, headers=headers, timeout=15)
+                if r.status_code == 200:
+                    try:
+                        r.encoding = "utf-8"
+                    except Exception:
+                        pass
+                    return r.text or ""
+            elif requests:
+                r = requests.get(url, headers=headers, timeout=15, verify=False)
+                if r.status_code == 200:
+                    return r.text or ""
+        except Exception:
+            pass
+        return ""
 
     # ==================== 分类 ====================
 
@@ -476,6 +501,12 @@ class _SpiderImpl(Spider):
             play_from_list = []
             play_url_list = []
             videos = self._extract_videos(content)
+            if not videos:
+                # ufov8 的 B站 iframe 由主题模板渲染，不在 REST content 中，回源详情页提取
+                link = post.get("link") or f"{self.host}/{post_id}.html"
+                html = self._fetch_text(link)
+                if html:
+                    videos = self._extract_videos(html)
 
             for idx, (source_name, video_url, video_title) in enumerate(videos):
                 ep_title = video_title or title
@@ -554,6 +585,8 @@ class _SpiderImpl(Spider):
         for match in bilibili_pattern.finditer(content):
             src = match.group(1)
             src = _norm_url(src)
+            # 站点 iframe 的 bvid 省略了 BV 前缀（如 bvid=1PmK865EnR），补全
+            src = re.sub(r"([?&]bvid=)(?!BV)([A-Za-z0-9]+)", r"\1BV\2", src, flags=re.I)
             # 提取 BVID 作为去重标识
             bvid_m = re.search(r"bvid=([A-Za-z0-9]+)", src)
             p_m = re.search(r"[?&]p=(\d+)", src)
@@ -694,6 +727,8 @@ class _SpiderImpl(Spider):
             bv_m = re.search(r'bvid=([A-Za-z0-9]+)', iframe_url, re.I)
             if bv_m:
                 bvid = bv_m.group(1)
+                if not bvid.upper().startswith("BV"):
+                    bvid = "BV" + bvid
 
             aid_m = re.search(r'aid=(\d+)', iframe_url, re.I)
             if aid_m:
