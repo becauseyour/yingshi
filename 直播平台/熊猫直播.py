@@ -9,6 +9,7 @@ from spider_runner import OmniBox, run
 try:
     import requests as _rq
 except Exception:
+    # OmniBox 环境无 requests，用 urllib 垫片（Session/get/post/cookies/verify/params/stream）
     import json as _json
     import ssl as _ssl
     import urllib.request as _urlreq
@@ -85,6 +86,8 @@ except Exception:
     def _do(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         last = None
+        # 不重试：超时重试会把单请求 8s 放大成 24s，服务端网络不通时 handler 直接卡死；
+        # 容错交给上层多端点 fallback。
         for _i in range(1):
             try:
                 return _do_once(method, url, headers, data, timeout, params,
@@ -142,6 +145,7 @@ class Spider:
     def setExtendInfo(self,extend): self.extend=extend
     def log(self,*a): pass
 
+#Kyele
 import sys
 import json
 import time
@@ -152,6 +156,9 @@ import threading
 import concurrent.futures as _futures
 requests = _rq
 class _SpiderImpl(Spider):
+    # 列表三端点（均 curl 实测 200）：api /v1/live、api /v1/live/index、
+    # cache-api 游客接口（含约四成成人房，过滤后使用）。用户服务端网络下
+    # 单用 api 域名曾列表为空，三接口容错的 JS 版曾被用户确认可用。
     CACHE_API = 'https://cache-api.pandalive.co.kr'
     def __init__(self):
         super().__init__()
@@ -159,12 +166,14 @@ class _SpiderImpl(Spider):
         self.ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36'
         self.common_headers = {'User-Agent': self.ua, 'Accept': 'application/json, text/plain, */*', 'Origin': self.base, 'Referer': self.base + '/'}
         self.x_device_info = {"t": "webPc", "v": "1.0", "ui": 0}
+        # 登录 Cookie 只从环境变量 PANDA_COOKIE 读，绝不写死（仓库公开）
         self.extra_cookie = os.environ.get('PANDA_COOKIE','')
-        self._preferred_ep = ''
-        self._pending_logs = []
+        self._preferred_ep = ''          # 上次能通的列表端点，下次优先
+        self._pending_logs = []          # 同步线程里攒日志，handler 里 flush 到 OmniBox.log
         self._log_lock = threading.Lock()
         self._cookie = self._make_cookie()
     def _guest_cookie(self):
+        # 随机游客 Cookie（实测服务端接受随机 sessKey，无需真实账号）
         return ('sessKey=%s; partner=pandatv; userLoginYN=N; appInstallPopUpYN=Y; '
                 'canary_id=%s; pl_locale=ko; tk_id=%s'
                 % (uuid.uuid4(), uuid.uuid4().hex, uuid.uuid4()))
@@ -197,7 +206,9 @@ class _SpiderImpl(Spider):
                     if cfg.get('cookie'):
                         self.extra_cookie = cfg['cookie']; self._cookie = self._make_cookie()
         except Exception as e:
-            self._log('warn', 'init extend parse fail: %s' % e)
+            self._log('warn', 'init extend 解析失败: %s' % e)
+        # 不在 init 里发网络请求：旧版同步 GET 官网+app_token，服务端网络
+        # 不通时阻塞事件循环数十秒，handler 超时表现为列表为空。
         try: self.session.headers.update(self.common_headers)
         except Exception: pass
         self._log('info', 'init ok cookie=%s' % ('env' if 'sessKey=' in (self.extra_cookie or '') else 'guest'))
@@ -214,10 +225,11 @@ class _SpiderImpl(Spider):
             self._log('info', 'app_token status=%s body=%s' % (r.status_code, (r.text or '')[:200].replace('\n', ' ')))
             return r
         except Exception as e:
-            self._log('warn', 'app_token fail: %r' % (e,))
+            self._log('warn', 'app_token 失败: %r' % (e,))
             return None
     @staticmethod
     def _guest_watchable(it):
+        # 游客能看：非成人（需韩国实名）、无密码、在播
         if not isinstance(it, dict) or not it.get('userId'):
             return False
         for k in ('isAdult', 'isPw'):
@@ -229,6 +241,7 @@ class _SpiderImpl(Spider):
             return False
         return True
     def _parse_list(self, ep, r):
+        """解析列表响应并打日志（状态码+响应前200字）；返回 (过滤后list, total) 或 None。"""
         text = r.text or ''
         try:
             j = r.json()
@@ -236,13 +249,14 @@ class _SpiderImpl(Spider):
             j = None
         raw = j.get('list') if isinstance(j, dict) else None
         if not isinstance(raw, list):
-            self._log('warn', '%s status=%s no list body=%s' % (ep, r.status_code, text[:200].replace('\n', ' ')))
+            self._log('warn', '%s status=%s 无list body=%s' % (ep, r.status_code, text[:200].replace('\n', ' ')))
             return None
         items = [it for it in raw if self._guest_watchable(it)]
         total = 0
         try: total = int((j.get('page') or {}).get('total') or 0)
         except Exception: pass
-        self._log('info', '%s status=%s raw=%d filtered=%d total=%d' % (ep, r.status_code, len(raw), len(items), total))
+        self._log('info', '%s status=%s raw=%d filtered=%d total=%d body=%s'
+                  % (ep, r.status_code, len(raw), len(items), total, text[:200].replace('\n', ' ')))
         return items, total
     def _leg_api(self, ep, path, form):
         headers = self._headers({'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'})
@@ -252,6 +266,8 @@ class _SpiderImpl(Spider):
             return None
         return {'list': parsed[0], 'total': parsed[1], 'endpoint': ep}
     def _leg_cache(self, form, offset, limit):
+        # cache-api 含约四成成人房：并行拉 5 页(每页100)过滤去重后再切片，
+        # 否则一页过滤完只剩一半、游客房被成人房挤掉（旧 JS 版同做法）。
         def fetch(off):
             q = dict(form); q.update({'limit': '100', 'offset': str(off), 'viewerType': 'GUEST'})
             url = self.CACHE_API + '/v1/live/index?' + '&'.join('%s=%s' % kv for kv in q.items())
@@ -259,7 +275,7 @@ class _SpiderImpl(Spider):
                 r = self.session.get(url, headers=self._headers(), timeout=6)
                 return self._parse_list('cache@%d' % off, r)
             except Exception as e:
-                self._log('warn', 'cache@%d fail: %r' % (off, e))
+                self._log('warn', 'cache@%d 失败: %r' % (off, e))
                 return None
         seen, all_items = set(), []
         with _futures.ThreadPoolExecutor(max_workers=5) as ex:
@@ -272,7 +288,7 @@ class _SpiderImpl(Spider):
                         seen.add(uid); all_items.append(it)
         if not all_items:
             return None
-        self._log('info', 'cache filtered %d' % len(all_items))
+        self._log('info', 'cache 过滤后共 %d 个' % len(all_items))
         return {'list': all_items[offset:offset + limit], 'total': len(all_items), 'endpoint': 'cache'}
     def _list_live(self, page=None, page_size=None, order_by='user', only_new='N'):
         limit = page_size or 60
@@ -284,16 +300,19 @@ class _SpiderImpl(Spider):
             'cache': lambda: self._leg_cache(form, offset, limit),
         }
         t0 = time.time()
+        # 记住了能通的端点就先只试它，失败再并行试其余；首次三端点并行竞速，
+        # 避免服务端某域名不通时串行等满每个超时（旧版最坏几十秒）。
         order = list(legs)
         if self._preferred_ep in legs:
             order.remove(self._preferred_ep); order.insert(0, self._preferred_ep)
             try:
                 got = legs[order[0]]()
             except Exception as e:
-                self._log('warn', '%s fail: %r' % (order[0], e)); got = None
+                self._log('warn', '%s 失败: %r' % (order[0], e)); got = None
             if got and got['list']:
-                self._log('info', 'list use %s got %d in %.1fs' % (order[0], len(got['list']), time.time() - t0))
+                self._log('info', 'list 用 %s 得 %d 条 耗时%.1fs' % (order[0], len(got['list']), time.time() - t0))
                 return got
+            self._log('warn', '优先端点 %s 无数据，试其余端点' % order[0])
             order = order[1:]
         result = None
         ex = _futures.ThreadPoolExecutor(max_workers=3)
@@ -306,15 +325,17 @@ class _SpiderImpl(Spider):
                 wait = deadline - time.time()
                 if cache_deadline:
                     wait = min(wait, max(0.05, cache_deadline - time.time()))
-                done, pending = _futures.wait(pending, timeout=wait, return_when=_futures.FIRST_COMPLETED)
+                done, pending = _futures.wait(pending, timeout=wait,
+                                              return_when=_futures.FIRST_COMPLETED)
                 for fut in done:
                     name = futs[fut]
                     try:
                         got = fut.result()
                     except Exception as e:
-                        self._log('warn', '%s fail: %r' % (name, e)); got = None
+                        self._log('warn', '%s 失败: %r' % (name, e)); got = None
                     if got and got['list']:
                         if name == 'cache':
+                            # cache 先到也给 api/index 1.5s 宽限（数据更新、total 更准）
                             cache_result = got
                             cache_deadline = time.time() + 1.5
                         else:
@@ -326,68 +347,64 @@ class _SpiderImpl(Spider):
             ex.shutdown(wait=False)
         if result and result['list']:
             self._preferred_ep = result['endpoint']
-            self._log('info', 'list use %s got %d in %.1fs' % (result['endpoint'], len(result['list']), time.time() - t0))
+            self._log('info', 'list 用 %s 得 %d 条 耗时%.1fs' % (result['endpoint'], len(result['list']), time.time() - t0))
             return result
-        self._log('error', 'list all fail order=%s in %.1fs' % (order, time.time() - t0))
+        self._log('error', 'list 三端点全失败/空 order=%s 耗时%.1fs' % (order, time.time() - t0))
         return {'list': [], 'total': 0, 'endpoint': ''}
     def _list_live_page(self, page, page_size, order_by='user', only_new='N'):
         j = self._list_live(page=page, page_size=page_size, order_by=order_by, only_new=only_new)
         return j.get('list', []) if isinstance(j, dict) else []
     @staticmethod
     def _uid_of(vid):
+        # vod_id 形如 code|userId|title；也兼容裸 userId / code
         parts = str(vid or '').split('|')
         if len(parts) > 1 and parts[1]:
             return parts[1]
         return parts[0].split('_')[0]
     def _live_play(self, vid):
+        # 官方播放接口是 form: action=watch&userId=<主播ID>（curl 实测 200 带 m3u8）；
+        # 旧版 JSON {play_id:...} 实测 400 result=false，直链从未通、一直兜底网页。
         uid = self._uid_of(vid)
         for attempt in (1, 2):
-            headers = self._headers({'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'Referer': f'{self.base}/play/{uid}'})
+            headers = self._headers({'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                     'Referer': f'{self.base}/play/{uid}'})
             try:
-                r = self.session.post(f'{self.api}/v1/live/play', headers=headers, data={'action': 'watch', 'userId': uid}, timeout=6)
+                r = self.session.post(f'{self.api}/v1/live/play', headers=headers,
+                                      data={'action': 'watch', 'userId': uid}, timeout=6)
             except Exception as e:
-                self._log('warn', 'play attempt %d fail uid=%s: %r' % (attempt, uid, e))
+                self._log('warn', 'play 第%d次失败 uid=%s: %r' % (attempt, uid, e))
                 r = None
             if r is not None:
                 try: j = r.json()
                 except Exception: j = None
                 ok = isinstance(j, dict) and bool(self._find_first_m3u8(j))
-                msg = (j.get('message') or '')[:80] if isinstance(j, dict) else ''
-                self._log('info', 'play attempt %d uid=%s status=%s m3u8=%s msg=%s' % (attempt, uid, r.status_code, ok, msg))
+                self._log('info', 'play 第%d次 uid=%s status=%s m3u8=%s body=%s'
+                          % (attempt, uid, r.status_code, ok, (r.text or '')[:200].replace('\n', ' ')))
                 if ok:
                     return j
-                if 'block' in str(j.get('errorData') or '') or '제재' in msg:
-                    self._log('warn', 'play IP blocked, fallback to webpage')
-                    return None
+                if attempt == 2:
+                    return j if isinstance(j, dict) else {'result': False, 'status': r.status_code}
             if attempt == 1:
-                time.sleep(0.3)
-        return None
-    def _find_first_m3u8(self, obj):
-        if isinstance(obj, dict):
-            for v in obj.values():
-                r = self._find_first_m3u8(v)
-                if r: return r
-        elif isinstance(obj, list):
-            for v in obj:
-                r = self._find_first_m3u8(v)
-                if r: return r
-        elif isinstance(obj, str) and '.m3u8' in obj:
-            m = re.search(r'https?://[^\s"\\]+\.m3u8[^\s"\\]*', obj)
-            if m: return m.group(0)
-        return ''
-    def _play_headers(self):
-        return {'User-Agent': self.ua, 'Referer': self.base + '/', 'Origin': self.base}
-    def _to_vod(self, it):
-        code = str(it.get('code') or '')
-        uid = str(it.get('userId') or '')
-        title = str(it.get('title') or uid)
-        pic = str(it.get('userImg') or it.get('thumbUrl') or '')
-        return {'vod_id': '%s|%s|%s' % (code, uid, title), 'vod_name': title, 'vod_pic': pic, 'vod_remarks': 'LIVE'}
+                # 刷新会话再试一次：app_token + 换随机游客 Cookie（有登录 Cookie 时不动）
+                self._app_token()
+                if 'sessKey=' not in (self.extra_cookie or ''):
+                    self._cookie = self._make_cookie()
+        return {'result': False}
+    def _with_x_device_info(self, headers):
+        try: headers['x-device-info'] = json.dumps(self.x_device_info, separators=(',', ':'))
+        except Exception: headers['x-device-info'] = '{"t":"webPc","v":"1.0","ui":0}'
+        return headers
     def homeContent(self, filter):
-        classes = [{"type_id": "live", "type_name": "直播"}]
-        filters = {"live": [{"key": "sort", "value": [{"n": "观看次数", "v": "user-N"}, {"n": "热门", "v": "hot-N"}, {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"}]}]} 
+        classes = [{"type_name": "LIVE", "type_id": "live"}]
+        if filter:
+            filters = {"live": [{"key": "sort", "value": [
+                            {"n": "观看次数", "v": "user-N"}, {"n": "热门", "v": "hot-N"},
+                            {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"}
+                        ]}]}
+        else: filters = {}
         return {"class": classes, "filters": filters}
     def homeVideoContent(self):
+        # 一次请求拉 60 条取 48（过滤留余量），不再多页聚合串行拉取
         items = self._list_live(page=1, page_size=60).get('list', [])
         self._log('info', 'home list=%d' % min(len(items), 48))
         return {"list": [self._to_vod(it) for it in items[:48]]}
@@ -408,11 +425,14 @@ class _SpiderImpl(Spider):
             if (order_by, only_new) == ('user', 'N') and (tid or '').lower() != 'live':
                 order_by, only_new = self._tid_to_sort(tid)
         except Exception: pass
+        # 单页请求即可（端点内部已三路容错）；旧版不足一页就聚合拉 12 页，
+        # 服务端网络慢时 handler 超时、列表为空。
         j = self._list_live(page=p, page_size=page_size, order_by=order_by, only_new=only_new)
         items = j.get('list', []); total = j.get('total') or 0
         pagecount = max(1, (total + page_size - 1) // page_size) if total else (p + 1 if len(items) >= page_size else p)
         self._log('info', 'category tid=%s page=%d list=%d total=%d ep=%s' % (tid, p, len(items), total, j.get('endpoint')))
-        return {"page": p, "pagecount": pagecount, "limit": page_size, "total": total or len(items), "list": [self._to_vod(it) for it in items]}
+        return {"page": p, "pagecount": pagecount, "limit": page_size,
+                "total": total or len(items), "list": [self._to_vod(it) for it in items]}
     def _tid_to_sort(self, tid):
         t = (tid or '').lower()
         if t == 'live_newbj': return 'user', 'Y'
@@ -445,9 +465,7 @@ class _SpiderImpl(Spider):
                 uid=self._uid_of(vid)
                 return {"parse":1,"playUrl":"","url":f"{self.base}/play/{uid}","header":self._play_headers()}
             j = self._live_play(vid); m3u8 = self._find_first_m3u8(j) if isinstance(j, dict) else ''
-            if not m3u8:
-                self._log('info', 'direct m3u8 fail, fallback webpage uid=%s' % self._uid_of(vid))
-                return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{self._uid_of(vid)}", "header": self._play_headers()}
+            if not m3u8: return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{self._uid_of(vid)}", "header": self._play_headers()}
             return {"parse": 0, "playUrl": "", "url": m3u8, "header": self._play_headers()}
         except Exception: return {"parse": 1, "playUrl": "", "url": f"{self.base}", "header": self._play_headers()}
     def liveContent(self, url):
@@ -457,14 +475,38 @@ class _SpiderImpl(Spider):
             if m3u8: return {"parse": 0, "url": m3u8, "header": self._play_headers()}
         except Exception: pass
         return {"parse": 1, "url": f"{self.base}/play/{self._uid_of(url)}", "header": self._play_headers()}
+    def localProxy(self, param):
+        action = param.get('action') if isinstance(param, dict) else None
+        if action == 'play':
+            play_id = param.get('play_id', ''); j = self._live_play(play_id)
+            m3u8 = self._find_first_m3u8(j)
+            if m3u8: return self._redirect(m3u8)
+        return None
     def _redirect(self, url):
-        return {"parse": 0, "url": url, "header": self._play_headers()}
-    def _with_x_device_info(self, headers):
+        return {"code": 302, "headers": {"Location": url}}
+    def _find_first_m3u8(self, obj):
         try:
-            headers['X-Device-Info'] = json.dumps(self.x_device_info)
+            text = json.dumps(obj, ensure_ascii=False)
+            m = re.search(r'https?://[^\s"\\]+\.m3u8[^\s"\\]*', text)
+            if m: return m.group(0)
         except Exception: pass
-        return headers
+        return ''
+    def _play_headers(self):
+        return {'User-Agent': self.ua, 'Referer': self.base + '/', 'Origin': self.base}
+    def _to_vod(self, it):
+        title = it.get('title') or it.get('userNick') or it.get('userId') or 'LIVE'
+        pic = it.get('thumbUrl') or it.get('ivsThumbnail') or ''
+        user_id = it.get('userId', ''); play_id = it.get('code', user_id)
+        # 标题进 vod_id 前去掉分隔符，避免 detail/play 解析错位
+        safe_title = re.sub(r'[|#$]', ' ', str(title))
+        vod_id = f"{play_id}|{user_id}|{safe_title}"
+        remarks = f"观众 {it.get('user', 0)} | 点赞 {it.get('likeCnt', 0)}"
+        return {'vod_id': vod_id, 'vod_name': title, 'vod_pic': pic, 'vod_remarks': remarks}
+Spider=_SpiderImpl
 
+# ============================================================
+# OmniBox 入口：同步逻辑放线程跑，避免阻塞事件循环
+# ============================================================
 import asyncio as _asyncio
 _SINGLETON=None
 def _get_singleton():
@@ -475,6 +517,7 @@ def _get_singleton():
         except Exception: pass
     return _SINGLETON
 async def _drain_logs():
+    # 同步逻辑在线程里攒的日志，统一经 OmniBox.log 输出（用户反馈时看这些行）
     try:
         for level,msg in _get_singleton().drain_logs():
             await OmniBox.log(level,msg)
@@ -499,7 +542,7 @@ async def home(params,context):
             except Exception: items=[]
         return {"class":result.get("class") or [],"list":items,"filters":result.get("filters") or {}}
     except Exception as e:
-        await OmniBox.log("error","[home] fail: %s"%e); return {"class":[],"list":[],"filters":{}}
+        await OmniBox.log("error","[home] 失败: %s"%e); return {"class":[],"list":[],"filters":{}}
 async def category(params,context):
     p=params or {}; tid=str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "").strip(); page=_page(p)
     extend=p.get("filters") or p.get("extend") or {}
@@ -507,7 +550,7 @@ async def category(params,context):
         result=await _call(_get_singleton().categoryContent,tid,page,True,extend) or {}
         return {"list":result.get("list") or [],"page":page,"pagecount":result.get("pagecount") or page,"limit":result.get("limit") or 20,"total":result.get("total") or 0}
     except Exception as e:
-        await OmniBox.log("error","[category] fail: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
+        await OmniBox.log("error","[category] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
 async def detail(params,context):
     p=params or {}; vid=str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
     if not vid: return {"list":[]}
@@ -527,12 +570,12 @@ async def detail(params,context):
                         if "$" in ep: n,pid=ep.split("$",1)
                         else: n,pid=ep,ep
                         eps.append({"name": n, "playId": pid})
-                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "官网网页","episodes":eps})
+                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "小七专线","episodes":eps})
                 vod["vod_play_sources"]=sources
             out.append(vod)
         return {"list":out}
     except Exception as e:
-        await OmniBox.log("error","[detail] fail: %s"%e); return {"list":[]}
+        await OmniBox.log("error","[detail] 失败: %s"%e); return {"list":[]}
 async def search(params,context):
     p=params or {}; kw=str(p.get("keyword") or p.get("wd") or p.get("key") or "").strip(); page=_page(p)
     if not kw: return {"list":[],"page":page,"pagecount":1,"total":0}
@@ -541,10 +584,10 @@ async def search(params,context):
         items=result.get("list") or []
         return {"list":items,"page":page,"pagecount":result.get("pagecount") or (page+(1 if len(items)>=20 else 0)),"total":result.get("total") or len(items)}
     except Exception as e:
-        await OmniBox.log("error","[search] fail: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
+        await OmniBox.log("error","[search] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
 async def play(params,context):
     p=params or {}; pid=str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
-    flag=str(p.get("flag") or p.get("source") or "官网网页")
+    flag=str(p.get("flag") or p.get("source") or "小七专线")
     if not pid: return {"urls":[],"flag":flag,"parse":0,"header":{}}
     try:
         raw=await _call(_get_singleton().playerContent,flag,pid,[]) or {}
@@ -554,6 +597,6 @@ async def play(params,context):
             except Exception: header={}
         return {"urls":[{"name":"播放","url":url}] if url else [],"flag":flag,"parse":int(raw.get("parse") or 0),"header":header if isinstance(header,dict) else {}}
     except Exception as e:
-        await OmniBox.log("error","[play] fail: %s"%e); return {"urls":[],"flag":flag,"parse":0,"header":{}}
+        await OmniBox.log("error","[play] 失败: %s"%e); return {"urls":[],"flag":flag,"parse":0,"header":{}}
 if __name__=="__main__":
     run({"home":home,"category":category,"detail":detail,"search":search,"play":play})
