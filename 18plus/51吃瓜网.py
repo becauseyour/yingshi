@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 51吃瓜网
-# @version 1.1.0
+# @version 1.1.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/51吃瓜网.py
 # @description 51吃瓜站源（OmniBox v1.1）：主站 51cg1.com、正则解析、dplayer 直链
 
@@ -235,7 +235,7 @@ async def home(params, context):
 async def category(params, context):
     try:
         host = await _ensure_host()
-        tid = str((params or {}).get("categoryId") or "/")
+        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or (params or {}).get("type_id") or "/")
         page = _to_int((params or {}).get("page"), 1) or 1
         await OmniBox.log("info", "[category] %s page=%s" % (tid, page))
 
@@ -267,7 +267,7 @@ async def category(params, context):
 async def detail(params, context):
     try:
         host = await _ensure_host()
-        req_id = str((params or {}).get("videoId") or "")
+        req_id = str((params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("vod_id") or "")
         if not req_id:
             return {"list": []}
         await OmniBox.log("info", "[detail] %s" % req_id)
@@ -294,7 +294,7 @@ async def detail(params, context):
             "vod_content": title,
         }
         if episodes:
-            vod["vod_play_sources"] = [{"name": "51吃瓜", "episodes": episodes}]
+            vod["vod_play_sources"] = [{"name": "小七专线", "episodes": episodes}]
         else:
             await OmniBox.log("warn", "[detail] 未找到视频源")
         return {"list": [vod]}
@@ -306,7 +306,7 @@ async def detail(params, context):
 async def search(params, context):
     try:
         host = await _ensure_host()
-        keyword = str((params or {}).get("keyword") or (params or {}).get("wd") or "").strip()
+        keyword = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
         page = _to_int((params or {}).get("page"), 1) or 1
         if not keyword:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": PAGE_SIZE}
@@ -334,8 +334,8 @@ async def search(params, context):
 
 async def play(params, context):
     try:
-        play_id = str((params or {}).get("playId") or "").strip()
-        flag = str((params or {}).get("flag") or "play")
+        play_id = str((params or {}).get("playId") or (params or {}).get("id") or (params or {}).get("url") or "").strip()
+        flag = str((params or {}).get("flag") or (params or {}).get("source") or "小七专线")
         if not play_id:
             raise ValueError("playId 为空")
         parse = 0 if _is_video_format(play_id) else 1

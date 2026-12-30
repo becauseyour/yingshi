@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 718吃瓜
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/718吃瓜.py
 # @description 718吃瓜（OmniBox）：HTML 文章解析 + m3u8 直链
 
@@ -169,7 +169,17 @@ async def detail(params, context):
     aid = m.group(1)
     html = await _get("/archives/%s/" % aid)
     if not html or len(html) < 1000 or "nofollow" in html.lower():
-        return {"list": []}
+        # 详情页被站点反爬跳转拦截时不返回空，给网页集兜底
+        return {"list": [{
+            "vod_id": aid,
+            "vod_name": "热点 " + aid,
+            "vod_pic": "",
+            "vod_remarks": "",
+            "vod_play_sources": [{"name": "小七专线", "episodes": [
+                {"name": "正片", "playId": "fetch@@" + aid},
+                {"name": "网页", "playId": "%s/archives/%s/" % (HOST, aid)},
+            ]}],
+        }]}
     title = "热点 " + aid
     tm = re.search(r"<h1[^>]*>([\s\S]*?)</h1>", html, re.I)
     if tm:
@@ -193,7 +203,7 @@ async def detail(params, context):
             "vod_name": title[:80],
             "vod_pic": pic,
             "vod_remarks": "",
-            "vod_play_sources": [{"name": "718", "episodes": episodes}],
+            "vod_play_sources": [{"name": "小七专线", "episodes": episodes}],
         }]
     }
 
@@ -206,13 +216,17 @@ async def play(params, context):
         return {"urls": [], "parse": 0, "header": headers}
     if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
         return {"urls": [{"name": "play", "url": pid}], "parse": 0, "header": headers}
+    flag = str(p.get("flag") or p.get("source") or "小七专线")
     if pid.startswith("fetch@@"):
         aid = pid.split("@@", 1)[-1]
         html = await _get("/archives/%s/" % aid)
         streams = _extract_streams(html)
         if streams:
-            return {"urls": [{"name": "play", "url": streams[0]}], "parse": 0, "header": headers}
-    return {"urls": [], "parse": 0, "header": headers}
+            return {"urls": [{"name": "play", "url": streams[0]}], "flag": flag, "parse": 0, "header": headers}
+        return {"urls": [{"name": "网页", "url": "%s/archives/%s/" % (HOST, aid)}], "flag": flag, "parse": 1, "header": headers}
+    if pid.startswith("http"):
+        return {"urls": [{"name": "网页", "url": pid}], "flag": flag, "parse": 1, "header": headers}
+    return {"urls": [], "flag": flag, "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":

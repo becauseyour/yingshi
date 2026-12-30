@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 吃瓜网
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/吃瓜网.py
 # @description 吃瓜网（OmniBox）：黑料吃瓜，dplayer/m3u8 直链
 
@@ -162,7 +162,7 @@ async def home(params, context):
 
 async def category(params, context):
     p = params or {}
-    tid = str(p.get("categoryId") or p.get("tid") or "").strip()
+    tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "").strip()
     try:
         page = max(1, int(p.get("page") or 1))
     except Exception:
@@ -183,7 +183,7 @@ async def category(params, context):
 
 async def search(params, context):
     p = params or {}
-    key = str(p.get("keyword") or "").strip()
+    key = str(p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
     try:
         page = max(1, int(p.get("page") or 1))
     except Exception:
@@ -233,20 +233,21 @@ async def detail(params, context):
             "vod_name": title,
             "vod_pic": pic,
             "vod_remarks": "",
-            "vod_play_sources": [{"name": "吃瓜网", "episodes": episodes}],
+            "vod_play_sources": [{"name": "小七专线", "episodes": episodes}],
         }]
     }
 
 
 async def play(params, context):
     p = params or {}
-    pid = str(p.get("playId") or p.get("id") or "").strip()
+    pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
+    flag = str(p.get("flag") or p.get("source") or "小七专线")
     headers = {"User-Agent": UA, "Referer": HOST + "/", "Origin": HOST}
     if pid.startswith("http") and re.search(r"\.(m3u8|mp4)(\?|$)", pid, re.I):
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
+        return {"urls": [{"name": "播放", "url": pid}], "flag": flag, "parse": 0, "header": headers}
     if pid.startswith("http"):
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
-    return {"urls": [], "parse": 0, "header": headers}
+        return {"urls": [{"name": "播放", "url": pid}], "flag": flag, "parse": 1, "header": headers}
+    return {"urls": [], "flag": flag, "parse": 0, "header": headers}
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 1024吃瓜
-# @version 1.0.3
+# @version 1.0.4
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/1024吃瓜.py
 # @description 1024吃瓜（OmniBox）：地址发布页解析线路域名 + PoW 验证 + HTML 卡片解析 + DPlayer m3u8 直链
 
@@ -280,7 +280,7 @@ async def detail(params, context):
             "vod_name": title[:80],
             "vod_pic": pic,
             "vod_remarks": "",
-            "vod_play_sources": [{"name": "1024", "episodes": episodes}],
+            "vod_play_sources": [{"name": "小七专线", "episodes": episodes}],
         }]
     }
 
@@ -288,7 +288,7 @@ async def detail(params, context):
 async def play(params, context):
     p = params or {}
     pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
-    flag = str(p.get("flag") or p.get("source") or "1024")
+    flag = str(p.get("flag") or p.get("source") or "小七专线")
     headers = {"User-Agent": UA, "Referer": HOST + "/"}
     if not pid:
         return {"urls": [], "flag": flag, "parse": 0, "header": headers}
