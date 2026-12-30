@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 小七影院
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/小七影院.py
 # @description 小七影院（原蝴蝶影院 OmniBox 18plus）：导航自动寻站 + 分类筛选 + m3u8 直链
 
@@ -195,6 +195,13 @@ async def home(params, context):
         host = await _discover_host()
         status, body, _ = await _http(host + "/")
         items = _cards(body, host)[:30]
+        if not items:
+            # 主站首页可能 500（如 ptt6.com），分类页正常时用首个分类兜底
+            for cls in CLASSES:
+                s2, b2, _ = await _http("%s/p/%s" % (host, cls["type_id"]), host + "/")
+                items = _cards(b2, host)[:30]
+                if items:
+                    break
         await OmniBox.log("info", "[home] host=%s status=%s cards=%s" % (host, status, len(items)))
         return {"class": CLASSES, "list": items, "filters": {}}
     except Exception as e:

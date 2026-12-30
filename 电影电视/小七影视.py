@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 小七影视
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/小七影视.py
 # @description 影视 App 接口聚合（原名未确认，暂用小七影视）（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -36,7 +36,62 @@ class Spider:
 import sys, re, json, base64, time, threading
 from urllib.parse import quote
 from concurrent.futures import ThreadPoolExecutor
-import requests
+
+try:
+    import requests
+except Exception:
+    # OmniBox 环境可能无 requests，用 urllib 垫片（Session/get/post/text/json/status_code）
+    import urllib.request as _urlreq
+    import urllib.error as _urlerr
+    class _Resp:
+        def __init__(self, status, body, headers=None):
+            self.status_code = status
+            self.content = body or b""
+            self.headers = headers or {}
+            self.encoding = "utf-8"
+        @property
+        def text(self):
+            return self.content.decode(self.encoding or "utf-8", "ignore")
+        def json(self):
+            return json.loads(self.text)
+    def _do(method, url, headers=None, data=None, timeout=15, **kw):
+        if isinstance(timeout, (tuple, list)):
+            timeout = timeout[-1]
+        body = None
+        hdrs = dict(headers or {})
+        if data is not None:
+            if isinstance(data, dict):
+                from urllib.parse import urlencode as _ue
+                body = _ue(data).encode()
+                hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+            elif isinstance(data, str):
+                body = data.encode()
+            else:
+                body = data
+        req = _urlreq.Request(url, data=body, headers=hdrs, method=method)
+        try:
+            with _urlreq.urlopen(req, timeout=timeout) as r:
+                return _Resp(r.status, r.read(), dict(r.headers))
+        except _urlerr.HTTPError as e:
+            return _Resp(e.code, e.read(), dict(e.headers or {}))
+    class _Session:
+        def __init__(self):
+            self.headers = {}
+        def get(self, url, headers=None, timeout=15, **kw):
+            h = dict(self.headers); h.update(headers or {})
+            return _do("GET", url, h, timeout=timeout, **kw)
+        def post(self, url, data=None, headers=None, timeout=15, **kw):
+            h = dict(self.headers); h.update(headers or {})
+            return _do("POST", url, h, data=data, timeout=timeout, **kw)
+    class _RequestsShim:
+        Session = _Session
+        @staticmethod
+        def get(url, headers=None, timeout=15, **kw):
+            return _do("GET", url, headers, timeout=timeout, **kw)
+        @staticmethod
+        def post(url, data=None, headers=None, timeout=15, **kw):
+            return _do("POST", url, headers, data=data, timeout=timeout, **kw)
+    requests = _RequestsShim()
 
 
 APP_HOST = 'http://23.224.111.70:7788'
@@ -137,8 +192,16 @@ class _SpiderImpl(Spider):
                 for v in lst if v.get('vod_name')]
 
     def homeContent(self, filter=False):
+        items = self._items(self._applist(1, 20)[:20])
+        if not items:
+            # App 接口 IP 在服务端网络可能不通，用采集站分类列表兜底
+            try:
+                out, _pc = self._catlist(S_CAT % (CAT_T.get('2'), 1))
+                items = out[:20]
+            except Exception:
+                items = []
         return {'class': [{'type_id': k, 'type_name': v} for k, v in TYPES],
-                'list': self._items(self._applist(1, 20)[:20])}
+                'list': items}
 
     def homeVideoContent(self):
         return {'list': self._items(self._applist(1, 20)[:20])}
