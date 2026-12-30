@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name FoFo影院
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/FoFo影院.py
 # @description FoFo影院（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -9,7 +9,119 @@ from spider_runner import OmniBox, run
 try:
     import requests as _rq
 except Exception:
-    _rq=None
+    # OmniBox 环境无 requests，用 urllib 垫片（Session/get/post/cookies/verify/params/stream）
+    import json as _json
+    import ssl as _ssl
+    import urllib.request as _urlreq
+    import urllib.error as _urlerr
+    import urllib.parse as _urlparse
+    import http.cookiejar as _cookiejar
+    class _Resp:
+        def __init__(self, status, body, headers=None, url=""):
+            self.status_code = status
+            self.content = body or b""
+            self.headers = headers or {}
+            self.url = url
+            self.encoding = "utf-8"
+            self.cookies = {}
+        @property
+        def text(self):
+            enc = self.encoding or "utf-8"
+            try:
+                return self.content.decode(enc, "ignore")
+            except Exception:
+                return self.content.decode("utf-8", "ignore")
+        def json(self):
+            return _json.loads(self.text)
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise Exception("HTTP %s" % self.status_code)
+        def iter_content(self, chunk_size=8192):
+            for i in range(0, len(self.content), chunk_size or 8192):
+                yield self.content[i:i + (chunk_size or 8192)]
+        def close(self):
+            pass
+    def _do_once(method, url, headers=None, data=None, timeout=15, params=None,
+            json=None, verify=True, allow_redirects=True, opener=None, **kw):
+        if isinstance(timeout, (tuple, list)):
+            timeout = timeout[-1]
+        if params:
+            sep = "&" if "?" in url else "?"
+            url = url + sep + _urlparse.urlencode(params, doseq=True)
+        body = None
+        hdrs = dict(headers or {})
+        hdrs.setdefault("Accept-Encoding", "identity")
+        if json is not None:
+            body = _json.dumps(json).encode()
+            hdrs.setdefault("Content-Type", "application/json")
+        elif data is not None:
+            if isinstance(data, dict):
+                body = _urlparse.urlencode(data, doseq=True).encode()
+                hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+            elif isinstance(data, str):
+                body = data.encode()
+            else:
+                body = data
+        req = _urlreq.Request(url, data=body, headers=hdrs, method=method)
+        ctx = None
+        if verify is False:
+            ctx = _ssl._create_unverified_context()
+        try:
+            if opener is not None:
+                resp = opener.open(req, timeout=timeout)
+            elif ctx is not None:
+                resp = _urlreq.urlopen(req, timeout=timeout, context=ctx)
+            else:
+                resp = _urlreq.urlopen(req, timeout=timeout)
+            with resp:
+                try:
+                    body = resp.read()
+                except Exception as _e:
+                    body = getattr(_e, "partial", b"") or b""
+                    if not body:
+                        raise
+                return _Resp(resp.status, body, resp.headers, resp.geturl())
+        except _urlerr.HTTPError as e:
+            return _Resp(e.code, e.read(), e.headers, url)
+    def _do(method, url, headers=None, data=None, timeout=15, params=None,
+            json=None, verify=True, allow_redirects=True, opener=None, **kw):
+        last = None
+        for _i in range(3):
+            try:
+                return _do_once(method, url, headers, data, timeout, params,
+                                json, verify, allow_redirects, opener, **kw)
+            except Exception as e:
+                last = e
+        raise last
+    class _Session:
+        def __init__(self):
+            self.headers = {}
+            self.verify = True
+            self.cookies = {}
+            self._jar = _cookiejar.CookieJar()
+            self._opener = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self._jar))
+        def _merge(self, headers):
+            h = dict(self.headers); h.update(headers or {})
+            return h
+        def get(self, url, headers=None, timeout=15, **kw):
+            kw.setdefault("verify", self.verify)
+            return _do("GET", url, self._merge(headers), timeout=timeout,
+                       opener=self._opener, **kw)
+        def post(self, url, data=None, headers=None, timeout=15, **kw):
+            kw.setdefault("verify", self.verify)
+            return _do("POST", url, self._merge(headers), data=data,
+                       timeout=timeout, opener=self._opener, **kw)
+        def close(self):
+            pass
+    class _RequestsShim:
+        Session = _Session
+        @staticmethod
+        def get(url, headers=None, timeout=15, **kw):
+            return _do("GET", url, headers, timeout=timeout, **kw)
+        @staticmethod
+        def post(url, data=None, headers=None, timeout=15, **kw):
+            return _do("POST", url, headers, data=data, timeout=timeout, **kw)
+    _rq = _RequestsShim()
 class Spider:
     def __init__(self,*a,**k):
         self.extend=""; self._cache={}
