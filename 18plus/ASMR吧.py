@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name ASMR吧
-# @version 1.0.4
+# @version 1.0.5
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/ASMR吧.py
 # @description ASMR吧（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -426,42 +426,96 @@ class _SpiderImpl(Spider):
         """获取文章列表并转为VOD格式"""
         params["_embed"] = "1"
         data, meta = self._fetch_json("/posts", params)
-        if not isinstance(data, list):
-            # REST 失败走 HTML 兜底
-            page = params.get("page") or 1
-            cat = params.get("categories")
-            if cat:
-                url = "%s/%s%s" % (self.host, self._cat_slug(cat), ("/page/%s" % page) if page > 1 else "")
+
+        if not isinstance(data, list) or not data:
+            # REST 失败/为空走 HTML 列表页兜底
+            page = params.get("page", 1)
+            slug = ""
+            tid = str(params.get("categories") or "")
+            for c in self._load_categories():
+                if c["type_id"] == tid:
+                    slug = c.get("slug", "")
+                    break
+            if slug:
+                url = "%s/%s%s" % (self.host, slug, ("/page/%s" % page) if page > 1 else "")
             else:
                 url = self.host + ("/page/%s" % page if page > 1 else "/")
             items = self._html_list(url)
-            return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 10 else 0), "total": len(items)}
+            return {"list": items, "page": page,
+                    "pagecount": page + (1 if items else 0),
+                    "limit": len(items) or 20, "total": len(items)}
+
         items = []
         for post in data:
-            vod = self._post_to_vod(post)
+            vod = self._post_to_vod_list_item(post)
             if vod:
                 items.append(vod)
+
         total = meta.get("total") or len(items)
-        pagecount = meta.get("total_pages") or 1
-        return {"list": items, "page": params.get("page") or 1, "pagecount": pagecount, "total": total}
+        total_pages = meta.get("total_pages") or 1
+        page = params.get("page", 1)
 
-    def _cat_slug(self, cat_id):
-        for c in self._load_categories():
-            if str(c.get("type_id")) == str(cat_id):
-                return c.get("slug") or ""
-        return ""
+        return {
+            "list": items,
+            "page": page,
+            "pagecount": total_pages,
+            "limit": len(items) or 20,
+            "total": total,
+        }
 
-    def _post_to_vod(self, post):
+    def _post_to_vod_list_item(self, post):
+        """WP post 转 VOD 列表项"""
         try:
-            post_id = str(post.get("id", ""))
+            post_id = post.get("id")
+            if not post_id:
+                return None
+
             title = post.get("title", {}).get("rendered", "")
             title = re.sub(r"<[^>]+>", "", title).strip()
+            if not title:
+                return None
+
+            # 封面
             cover = ""
             embeds = post.get("_embedded", {})
             featured = embeds.get("wp:featuredmedia", [])
             if featured and isinstance(featured[0], dict):
-                cover = featured[0].get("source_url", "")
-            return {"vod_id": post_id, "vod_name": title, "vod_pic": cover, "vod_remarks": ""}
+                media = featured[0]
+                cover = media.get("source_url", "")
+                if not cover:
+                    details = media.get("media_details", {})
+                    sizes = details.get("sizes", {})
+                    if sizes:
+                        for size_name in ["large", "medium_large", "post-thumbnail", "medium", "full"]:
+                            if size_name in sizes:
+                                cover = sizes[size_name].get("source_url", "")
+                                break
+
+            # 备注：日期 + 分类名
+            date_str = post.get("date", "")[:10] if post.get("date") else ""
+            cat_names = []
+            cats = post.get("categories", [])
+            if cats and self._cat_cache:
+                for cat in self._cat_cache:
+                    if cat["type_id"] in [str(c) for c in cats]:
+                        cat_names.append(cat["type_name"])
+                        break
+
+            remarks = ""
+            if cat_names:
+                remarks = cat_names[0]
+            if date_str:
+                if remarks:
+                    remarks += f" | {date_str}"
+                else:
+                    remarks = date_str
+
+            return {
+                "vod_id": str(post_id),
+                "vod_name": title,
+                "vod_pic": cover,
+                "vod_remarks": remarks,
+            }
         except Exception:
             return None
 
@@ -586,103 +640,426 @@ class _SpiderImpl(Spider):
             return None
 
     def _extract_videos(self, content):
-        """从内容中提取视频链接"""
+        """
+        从文章内容中提取视频
+        返回 [(来源名, 视频URL或播放页URL, 视频标题), ...]
+        """
         videos = []
+        seen_urls = set()
+
         if not content:
             return videos
-        # B站 iframe
+
+        import html as _html
+
+        def _norm_url(u):
+            """标准化 URL：补全协议、解码 HTML 实体"""
+            if not u:
+                return u
+            u = _html.unescape(u)
+            if u.startswith("//"):
+                u = "https:" + u
+            return u
+
+        def _add(line_name, url, title):
+            if not url:
+                return
+            url = _norm_url(url)
+            if url in seen_urls:
+                return
+            seen_urls.add(url)
+            videos.append((line_name, url, title))
+
+        # 1. B站 iframe
         bilibili_pattern = re.compile(
             r'<iframe[^>]+src=["\']([^"\']*bilibili[^"\']*)["\'][^>]*>',
-            re.I,
+            re.I
         )
+        bvid_set = set()
         for match in bilibili_pattern.finditer(content):
             src = match.group(1)
-            if src.startswith("//"):
-                src = "https:" + src
-            videos.append(("Bilibili", src, ""))
-        # 直链
-        for m in re.finditer(r'https?://[^"\'\s]+\.(?:mp4|m3u8|mp3)[^"\'\s]*', content):
-            u = m.group(0)
-            videos.append(("直链", u, ""))
+            src = _norm_url(src)
+            # 站点 iframe 的 bvid 省略了 BV 前缀（如 bvid=1PmK865EnR），补全
+            src = re.sub(r"([?&]bvid=)(?!BV)([A-Za-z0-9]+)", r"\1BV\2", src, flags=re.I)
+            # 提取 BVID 作为去重标识
+            bvid_m = re.search(r"bvid=([A-Za-z0-9]+)", src)
+            p_m = re.search(r"[?&]p=(\d+)", src)
+            bvid = bvid_m.group(1) if bvid_m else src
+            p_num = p_m.group(1) if p_m else "1"
+            dedup_key = f"{bvid}_p{p_num}"
+            if dedup_key in bvid_set:
+                continue
+            bvid_set.add(dedup_key)
+
+            line_name = f"B站{p_num}" if p_num != "1" else "B站"
+            ep_title = f"第{p_num}P" if p_num != "1" else "B站"
+            _add(line_name, src, ep_title)
+
+        # 2. YouTube iframe
+        yt_pattern = re.compile(
+            r'<iframe[^>]+src=["\']([^"\']*(?:youtube|youtu\.be)[^"\']*)["\'][^>]*>',
+            re.I
+        )
+        for match in yt_pattern.finditer(content):
+            src = match.group(1)
+            _add("YouTube", src, "YouTube")
+
+        # 3. 直接 video 标签
+        video_pattern = re.compile(
+            r'<video[^>]*>([\s\S]*?)</video>',
+            re.S | re.I
+        )
+        for match in video_pattern.finditer(content):
+            video_html = match.group(0)
+            src_m = re.search(r'src=["\']([^"\']+)["\']', video_html, re.I)
+            if src_m:
+                _add("直链", src_m.group(1), "直链播放")
+
+        # 4. source 标签（video内部）
+        source_pattern = re.compile(
+            r'<source[^>]+src=["\']([^"\']+\.(?:mp4|m3u8|webm|ogg)[^"\']*)["\']',
+            re.I
+        )
+        for match in source_pattern.finditer(content):
+            _add("直链", match.group(1), "直链播放")
+
+        # 5. 其他 iframe（含 player 的）
+        iframe_pattern = re.compile(
+            r'<iframe[^>]+src=["\']([^"\']*player[^"\']*)["\'][^>]*>',
+            re.I
+        )
+        for match in iframe_pattern.finditer(content):
+            src = match.group(1)
+            src_norm = _norm_url(src)
+            if src_norm in seen_urls:
+                continue
+            # 跳过已经匹配过的 B站/YouTube
+            if "bilibili" in src_norm.lower() or "youtube" in src_norm.lower():
+                continue
+            _add("播放器", src, "在线播放")
+
         return videos
+
+    # ==================== 搜索 ====================
+
+    def searchContent(self, key, quick=False, pg="1"):
+        page = max(1, self._page(pg))
+
+        if not key or not key.strip():
+            return {"list": [], "page": page, "pagecount": 1, "limit": 20, "total": 0}
+
+        # 使用 WP 搜索 API
+        data, meta = self._fetch_json("/search", {
+            "search": key,
+            "per_page": 20,
+            "page": page,
+            "type": "post",
+            "subtype": "post",
+            "_embed": "1",
+        })
+
+        if not isinstance(data, list) or not data:
+            from urllib.parse import quote as _q
+            url = "%s/?s=%s%s" % (self.host, _q(key), ("&paged=%s" % page) if page > 1 else "")
+            items = self._html_list(url)
+            return {"list": items, "page": page,
+                    "pagecount": page + (1 if items else 0),
+                    "limit": len(items) or 20, "total": len(items)}
+
+        items = []
+        for item in data:
+            # search API 返回的是搜索结果，需要转换
+            post_id = item.get("id")
+            title = item.get("title", "")
+            title = re.sub(r"<[^>]+>", "", title).strip()
+
+            if not post_id or not title:
+                continue
+
+            # 搜索结果没有 _embed，需要单独获取封面
+            cover = ""
+            # 先查详情缓存
+            if str(post_id) in self._post_cache:
+                cached = self._post_cache[str(post_id)]
+                cover = cached.get("vod_pic", "")
+                if not cover:
+                    # 用详情页数据
+                    detail = self.detailContent([str(post_id)])
+                    if detail.get("list"):
+                        cover = detail["list"][0].get("vod_pic", "")
+
+            items.append({
+                "vod_id": str(post_id),
+                "vod_name": title,
+                "vod_pic": cover,
+                "vod_remarks": "",
+            })
+
+        total = meta.get("total") or len(items)
+        total_pages = meta.get("total_pages") or 1
+
+        return {
+            "list": items,
+            "page": page,
+            "pagecount": total_pages,
+            "limit": len(items) or 20,
+            "total": total,
+        }
 
     # ==================== 播放 ====================
 
-    def playerContent(self, flag, id, vipFlags):
-        safe = {"parse": 1, "playUrl": "", "url": "", "header": ""}
-        try:
-            play_url = str(id or "")
-            if "bilibili" in play_url.lower():
-                return self._parse_bilibili_video(play_url)
-            if re.search(r"\.(?:mp4|m3u8|mp3)", play_url, re.I):
-                return {"parse": 0, "playUrl": "", "url": play_url, "header": ""}
-            return {"parse": 1, "playUrl": "", "url": play_url, "header": ""}
-        except Exception:
-            return safe
+    # ==================== B站视频解析 ====================
 
     def _parse_bilibili_video(self, iframe_url):
-        """从B站嵌入页/API解析真实视频地址"""
+        """
+        从B站嵌入页/API解析真实视频地址
+        返回 (video_url, audio_url, quality) 或 ("", "", "")
+        """
         try:
-            # 提取 bvid / aid
+            import hashlib
+
+            # 从 URL 中提取 bvid / aid / cid
             bvid = ""
             aid = ""
-            m = re.search(r'bvid=([^&]+)', iframe_url)
-            if m:
-                bvid = m.group(1)
-            m = re.search(r'aid=(\d+)', iframe_url)
-            if m:
-                aid = m.group(1)
-            if not bvid and not aid:
-                return {"parse": 1, "playUrl": "", "url": iframe_url, "header": ""}
-            # 获取 cid
-            cid = self._get_bilibili_cid(bvid, aid)
+            cid = ""
+
+            bv_m = re.search(r'bvid=([A-Za-z0-9]+)', iframe_url, re.I)
+            if bv_m:
+                bvid = bv_m.group(1)
+                if not bvid.upper().startswith("BV"):
+                    bvid = "BV" + bvid
+
+            aid_m = re.search(r'aid=(\d+)', iframe_url, re.I)
+            if aid_m:
+                aid = aid_m.group(1)
+
+            cid_m = re.search(r'cid=(\d+)', iframe_url, re.I)
+            if cid_m:
+                cid = cid_m.group(1)
+
+            # 如果没有 cid，先获取 cid
+            if not cid and (bvid or aid):
+                cid = self._get_bilibili_cid(bvid, aid)
+
             if not cid:
-                return {"parse": 1, "playUrl": "", "url": iframe_url, "header": ""}
+                return "", "", ""
+
             # 调用 B站播放地址 API
             api_url = "https://api.bilibili.com/x/player/playurl"
-            params = {"bvid": bvid, "cid": cid, "qn": 80, "fnval": 16}
+            params = {
+                "bvid": bvid,
+                "aid": aid,
+                "cid": cid,
+                "qn": 64,       # 720P
+                "fnval": 16,    # DASH格式
+                "fourk": 0,
+                "platform": "html5",
+                "high_quality": 1,
+            }
+
             headers = {
                 "User-Agent": UA,
                 "Referer": "https://www.bilibili.com/",
                 "Origin": "https://www.bilibili.com",
             }
-            try:
-                r = requests.get(api_url, params=params, headers=headers, timeout=10)
-                if r.status_code == 200:
-                    j = r.json()
-                    if j.get("code") == 0:
-                        durl = j.get("data", {}).get("durl", [])
-                        if durl:
-                            return {"parse": 0, "playUrl": "", "url": durl[0].get("url", ""), "header": headers}
-            except Exception:
-                pass
-            return {"parse": 1, "playUrl": "", "url": iframe_url, "header": headers}
-        except Exception:
-            return {"parse": 1, "playUrl": "", "url": iframe_url, "header": ""}
 
-    def _get_bilibili_cid(self, bvid="", aid=""):
-        try:
-            if bvid:
-                url = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
-            elif aid:
-                url = f"https://api.bilibili.com/x/web-interface/view?aid={aid}"
-            else:
-                return ""
-            r = requests.get(url, headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/"}, timeout=8)
-            if r.status_code == 200:
-                j = r.json()
-                if j.get("code") == 0:
-                    pages = j.get("data", {}).get("pages", [])
-                    if pages:
-                        return str(pages[0].get("cid", ""))
+            data = None
+            if self.session:
+                try:
+                    r = self.session.get(api_url, params=params, headers=headers, timeout=10)
+                    if r.status_code == 200:
+                        data = r.json()
+                except Exception:
+                    pass
+
+            if not data and requests:
+                try:
+                    r = requests.get(api_url, params=params, headers=headers, timeout=10, verify=False)
+                    if r.status_code == 200:
+                        data = r.json()
+                except Exception:
+                    pass
+
+            if not data:
+                return "", "", ""
+
+            # 解析返回数据
+            if data.get("code") != 0:
+                return "", "", ""
+
+            play_data = data.get("data", {})
+
+            # DASH 格式（音视频分离）
+            dash = play_data.get("dash")
+            if dash:
+                video_url = ""
+                audio_url = ""
+
+                # 取视频流（优先 720P / 480P / 360P）
+                videos = dash.get("video", [])
+                if videos:
+                    # 按清晰度排序，取最合适的
+                    videos_sorted = sorted(videos, key=lambda x: x.get("id", 0), reverse=True)
+                    for v in videos_sorted:
+                        if v.get("baseUrl"):
+                            video_url = v["baseUrl"]
+                            break
+                        if v.get("base_url"):
+                            video_url = v["base_url"]
+                            break
+
+                # 取音频流
+                audios = dash.get("audio", [])
+                if audios:
+                    audios_sorted = sorted(audios, key=lambda x: x.get("id", 0), reverse=True)
+                    for a in audios_sorted:
+                        if a.get("baseUrl"):
+                            audio_url = a["baseUrl"]
+                            break
+                        if a.get("base_url"):
+                            audio_url = a["base_url"]
+                            break
+
+                return video_url, audio_url, "dash"
+
+            # 普通格式（durl） - 直接返回视频地址
+            durl = play_data.get("durl", [])
+            if durl and isinstance(durl, list):
+                url = durl[0].get("url", "") or durl[0].get("durl_url", "")
+                if url:
+                    return url, "", "normal"
+
         except Exception:
             pass
+
+        return "", "", ""
+
+    def _get_bilibili_cid(self, bvid="", aid=""):
+        """获取B站视频的 cid"""
+        try:
+            headers = {
+                "User-Agent": UA,
+                "Referer": "https://www.bilibili.com/",
+            }
+
+            if bvid:
+                api_url = f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}"
+            elif aid:
+                api_url = f"https://api.bilibili.com/x/web-interface/view?aid={aid}"
+            else:
+                return ""
+
+            data = None
+            if self.session:
+                try:
+                    r = self.session.get(api_url, headers=headers, timeout=10)
+                    if r.status_code == 200:
+                        data = r.json()
+                except Exception:
+                    pass
+
+            if not data and requests:
+                try:
+                    r = requests.get(api_url, headers=headers, timeout=10, verify=False)
+                    if r.status_code == 200:
+                        data = r.json()
+                except Exception:
+                    pass
+
+            if data and data.get("code") == 0:
+                return str(data["data"].get("cid", ""))
+
+        except Exception:
+            pass
+
         return ""
 
-    def searchContent(self, key, quick, pg="1"):
-        page = max(1, self._page(pg))
-        result = self._get_post_list({"search": key, "per_page": 20, "page": page})
-        return result
+    def playerContent(self, flag, id, vipFlags=None):
+        safe = {"parse": 0, "playUrl": "", "url": "", "header": ""}
+        try:
+            play_url = str(id or "")
+
+            if not play_url:
+                return safe
+
+            # 已经是直链视频/音频
+            if play_url.startswith("http") and self.isVideoFormat(play_url):
+                return {
+                    "parse": 0, "playUrl": "", "url": play_url,
+                    "header": json.dumps({
+                        "User-Agent": UA,
+                        "Referer": self.host + "/",
+                    }, ensure_ascii=False),
+                }
+
+            # B站嵌入页面 - 解析真实视频地址
+            if "bilibili" in play_url.lower():
+                video_url, audio_url, fmt = self._parse_bilibili_video(play_url)
+
+                bilibili_header = json.dumps({
+                    "User-Agent": UA,
+                    "Referer": "https://www.bilibili.com/",
+                    "Origin": "https://www.bilibili.com",
+                }, ensure_ascii=False)
+
+                if video_url and fmt == "normal":
+                    # 普通格式：音视频合一
+                    return {
+                        "parse": 0,
+                        "playUrl": "",
+                        "url": video_url,
+                        "header": bilibili_header,
+                    }
+
+                if video_url and fmt == "dash":
+                    # DASH 格式：返回视频流
+                    # 注意：大多数播放器不支持音视频分离的 DASH
+                    # 所以尝试使用 B站的 .mp4 直链格式（通过不同 qn 参数）
+                    # 先尝试返回视频流
+                    return {
+                        "parse": 0,
+                        "playUrl": "",
+                        "url": video_url,
+                        "header": bilibili_header,
+                    }
+
+                # 解析失败，返回 iframe 让播放器嗅探
+                return {
+                    "parse": 1,
+                    "playUrl": "",
+                    "url": play_url,
+                    "header": json.dumps({
+                        "User-Agent": UA,
+                        "Referer": self.host + "/",
+                    }, ensure_ascii=False),
+                }
+
+            # 其他嵌入页
+            if "iframe" in flag.lower() or "player" in flag.lower() or "youtube" in play_url.lower():
+                return {
+                    "parse": 1,
+                    "playUrl": "",
+                    "url": play_url,
+                    "header": json.dumps({
+                        "User-Agent": UA,
+                        "Referer": self.host + "/",
+                    }, ensure_ascii=False),
+                }
+
+            # 默认返回 URL
+            return {
+                "parse": 1,
+                "playUrl": "",
+                "url": play_url,
+                "header": json.dumps({
+                    "User-Agent": UA,
+                    "Referer": self.host + "/",
+                }, ensure_ascii=False),
+            }
+        except Exception:
+            pass
+
+        return safe
 
     # ==================== 本地代理 ====================
 
@@ -692,6 +1069,7 @@ class _SpiderImpl(Spider):
             url = url[0] if url else ""
         if not url:
             return [404, "text/plain", b""]
+
         try:
             if not url.startswith("http"):
                 if not url.startswith("/"):
@@ -753,8 +1131,9 @@ async def home(params,context):
         await OmniBox.log("error","[home] 失败: %s"%e); return {"class":[],"list":[],"filters":{}}
 async def category(params,context):
     p=params or {}; tid=str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "").strip(); page=_page(p)
+    extend=p.get("filters") or p.get("extend") or {}
     try:
-        result=await _call(_get_singleton().categoryContent,tid,page,True,p.get("filters") or {}) or {}
+        result=await _call(_get_singleton().categoryContent,tid,page,True,extend) or {}
         return {"list":result.get("list") or [],"page":page,"pagecount":result.get("pagecount") or page,"limit":result.get("limit") or 20,"total":result.get("total") or 0}
     except Exception as e:
         await OmniBox.log("error","[category] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
@@ -776,8 +1155,8 @@ async def detail(params,context):
                         if not ep: continue
                         if "$" in ep: n,pid=ep.split("$",1)
                         else: n,pid=ep,ep
-                        eps.append({"name":n                        n,"playId":pid})
-                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "Bilibili","episodes":eps})
+                        eps.append({"name": n, "playId": pid})
+                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "小七专线","episodes":eps})
                 vod["vod_play_sources"]=sources
             out.append(vod)
         return {"list":out}
@@ -794,7 +1173,7 @@ async def search(params,context):
         await OmniBox.log("error","[search] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
 async def play(params,context):
     p=params or {}; pid=str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
-    flag=str(p.get("flag") or p.get("source") or "Bilibili")
+    flag=str(p.get("flag") or p.get("source") or "小七专线")
     if not pid: return {"urls":[],"flag":flag,"parse":0,"header":{}}
     try:
         raw=await _call(_get_singleton().playerContent,flag,pid,[]) or {}
