@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name ASMR吧
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/ASMR吧.py
 # @description ASMR吧（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -16,6 +16,8 @@ except Exception:
     import urllib.error as _urlerr
     import urllib.parse as _urlparse
     import http.cookiejar as _cookiejar
+    import gzip as _gzip
+    import zlib as _zlib
     class _Resp:
         def __init__(self, status, body, headers=None, url=""):
             self.status_code = status
@@ -41,6 +43,26 @@ except Exception:
                 yield self.content[i:i + (chunk_size or 8192)]
         def close(self):
             pass
+    def _maybe_decompress(body, headers):
+        # 服务端/中间代理可能无视 identity 仍返回 gzip/deflate，垫片必须解压
+        if not body:
+            return body
+        try:
+            enc = ""
+            try:
+                enc = (headers.get("Content-Encoding") or "").lower()
+            except Exception:
+                pass
+            if "gzip" in enc or body[:2] == b"\x1f\x8b":
+                return _gzip.decompress(body)
+            if "deflate" in enc:
+                try:
+                    return _zlib.decompress(body)
+                except Exception:
+                    return _zlib.decompress(body, -_zlib.MAX_WBITS)
+        except Exception:
+            pass
+        return body
     def _do_once(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         if isinstance(timeout, (tuple, list)):
@@ -80,13 +102,13 @@ except Exception:
                     body = getattr(_e, "partial", b"") or b""
                     if not body:
                         raise
-                return _Resp(resp.status, body, resp.headers, resp.geturl())
+                return _Resp(resp.status, _maybe_decompress(body, resp.headers), resp.headers, resp.geturl())
         except _urlerr.HTTPError as e:
-            return _Resp(e.code, e.read(), e.headers, url)
+            return _Resp(e.code, _maybe_decompress(e.read(), e.headers), e.headers, url)
     def _do(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         last = None
-        for _i in range(3):
+        for _i in range(2):
             try:
                 return _do_once(method, url, headers, data, timeout, params,
                                 json, verify, allow_redirects, opener, **kw)
@@ -100,17 +122,21 @@ except Exception:
             self.cookies = {}
             self._jar = _cookiejar.CookieJar()
             self._opener = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self._jar))
+            # verify=False 时 opener 也要带未验证 HTTPSHandler，否则证书问题直接失败
+            self._opener_insecure = _urlreq.build_opener(
+                _urlreq.HTTPCookieProcessor(self._jar),
+                _urlreq.HTTPSHandler(context=_ssl._create_unverified_context()))
         def _merge(self, headers):
             h = dict(self.headers); h.update(headers or {})
             return h
         def get(self, url, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("GET", url, self._merge(headers), timeout=timeout,
-                       opener=self._opener, **kw)
+                       opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def post(self, url, data=None, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("POST", url, self._merge(headers), data=data,
-                       timeout=timeout, opener=self._opener, **kw)
+                       timeout=timeout, opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def close(self):
             pass
     class _RequestsShim:
@@ -224,43 +250,80 @@ class _SpiderImpl(Spider):
 
     # ==================== 网络请求 ====================
 
-    def _fetch_json(self, path, params=None):
-        """调用 WP REST API"""
-        url = self.api_base + path
-        if params:
-            from urllib.parse import urlencode
-            url += "?" + urlencode(params)
+    _STATIC_CATS = [
+        {"type_id": "2", "type_name": "视频", "slug": "asmrsp", "count": 133},
+        {"type_id": "11", "type_name": "韩国ASMR", "slug": "rhsp", "count": 104},
+        {"type_id": "18", "type_name": "国内ASMR", "slug": "gnasmr", "count": 45},
+        {"type_id": "12", "type_name": "国外ASMR", "slug": "omasmr", "count": 39},
+        {"type_id": "14", "type_name": "女性向", "slug": "nxxasmr", "count": 13},
+        {"type_id": "37", "type_name": "精剪合集", "slug": "jinjianspheji", "count": 8},
+        {"type_id": "56", "type_name": "白噪音", "slug": "bzy", "count": 1},
+    ]
 
+    def _diag(self, msg):
         try:
-            if self.session:
-                r = self.session.get(url, timeout=15)
-                if r.status_code == 200:
-                    total = r.headers.get("X-WP-Total")
-                    total_pages = r.headers.get("X-WP-TotalPages")
-                    return r.json(), {
+            print("[asmr] " + str(msg), flush=True)
+        except Exception:
+            pass
+
+    def _fetch_json(self, path, params=None):
+        """调用 WP REST API：wp-json 与 rest_route 双路径兜底，失败打诊断日志"""
+        from urllib.parse import urlencode
+        params = dict(params or {})
+        urls = []
+        q = ("?" + urlencode(params)) if params else ""
+        urls.append(self.api_base + path + q)
+        # 部分主机/WAF 拦 /wp-json/ 路径，rest_route 形式等价
+        rp = dict(params); rp["rest_route"] = "/wp/v2" + path
+        urls.append(self.host + "/?" + urlencode(rp))
+        last = ""
+        for url in urls:
+            try:
+                if self.session:
+                    r = self.session.get(url, timeout=8)
+                    status, text = r.status_code, (r.text or "")
+                    headers = r.headers
+                else:
+                    r = requests.get(url, headers={
+                        "User-Agent": UA, "Referer": self.host + "/",
+                        "Accept": "application/json"}, timeout=8, verify=False)
+                    status, text, headers = r.status_code, (r.text or ""), r.headers
+                if status == 200 and text.strip()[:1] in "[{":
+                    data = json.loads(text)
+                    total = headers.get("X-WP-Total") if headers else None
+                    total_pages = headers.get("X-WP-TotalPages") if headers else None
+                    return data, {
                         "total": int(total) if total else None,
                         "total_pages": int(total_pages) if total_pages else None,
                     }
-            else:
-                import urllib.request, ssl
-                ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                req = urllib.request.Request(url, headers={
-                    "User-Agent": UA,
-                    "Referer": self.host + "/",
-                    "Accept": "application/json",
-                })
-                resp = urllib.request.urlopen(req, context=ctx, timeout=15)
-                headers = dict(resp.headers)
-                data = json.loads(resp.read().decode("utf-8"))
-                return data, {
-                    "total": int(headers.get("X-WP-Total", 0)) if headers.get("X-WP-Total") else None,
-                    "total_pages": int(headers.get("X-WP-TotalPages", 0)) if headers.get("X-WP-TotalPages") else None,
-                }
-        except Exception:
-            pass
+                last = "status=%s len=%s head=%r" % (status, len(text), text[:200])
+            except Exception as e:
+                last = "err=%s:%s" % (type(e).__name__, e)
+            self._diag("fetch_json fail url=%s %s" % (url, last))
         return None, {}
+
+    def _html_list(self, url):
+        """HTML 兜底：解析列表页文章链接（REST 全挂时用）"""
+        html = self._fetch_text(url)
+        if not html:
+            self._diag("html_list empty url=%s" % url)
+            return []
+        items, seen = [], set()
+        # 先收集封面图：post id -> img src
+        pics = {}
+        for m in re.finditer(r'href="[^"]*/(\d+)\.html"[^>]*>\s*<img[^>]+src="([^"]+)"', html):
+            pics.setdefault(m.group(1), m.group(2))
+        for m in re.finditer(r'href="[^"]*/(\d+)\.html"[^>]*>(.*?)</a>', html, re.S):
+            pid, inner = m.group(1), m.group(2)
+            title = re.sub(r"<[^>]+>", " ", inner)
+            title = re.sub(r"\s+", " ", title).strip()
+            if not title or pid in seen:
+                continue
+            seen.add(pid)
+            items.append({"vod_id": pid, "vod_name": title[:80],
+                          "vod_pic": pics.get(pid, ""), "vod_remarks": ""})
+        self._diag("html_list url=%s items=%s" % (url, len(items)))
+        return items
 
     def _fetch_text(self, url):
         """抓取 HTML 页面（详情页 B站 iframe 不在 WP REST 正文里，需回源详情页）"""
@@ -293,24 +356,27 @@ class _SpiderImpl(Spider):
         if self._cat_cache is not None:
             return self._cat_cache
 
-        self._cat_cache = []
+        cats = []
         try:
             data, _ = self._fetch_json("/categories", {"per_page": 100, "orderby": "count", "order": "desc"})
             if isinstance(data, list):
                 for cat in data:
-                    # 跳过空分类（0篇）和资讯分类（不是视频）
                     if cat.get("count", 0) == 0:
                         continue
-                    self._cat_cache.append({
+                    cats.append({
                         "type_id": str(cat["id"]),
                         "type_name": cat["name"],
                         "slug": cat.get("slug", ""),
                         "count": cat.get("count", 0),
                     })
-        except Exception:
-            pass
-
-        return self._cat_cache
+        except Exception as e:
+            self._diag("load_categories err=%s" % e)
+        if cats:
+            self._cat_cache = cats
+            return cats
+        # 失败不缓存空结果（旧版单例缓存空分类导致一直为空），用静态分类兜底
+        self._diag("load_categories fallback static")
+        return list(self._STATIC_CATS)
 
     def homeContent(self, filter=False):
         classes = []
@@ -361,8 +427,23 @@ class _SpiderImpl(Spider):
         params["_embed"] = "1"
         data, meta = self._fetch_json("/posts", params)
 
-        if not isinstance(data, list):
-            return {"list": [], "page": 1, "pagecount": 1, "limit": 20, "total": 0}
+        if not isinstance(data, list) or not data:
+            # REST 失败/为空走 HTML 列表页兜底
+            page = params.get("page", 1)
+            slug = ""
+            tid = str(params.get("categories") or "")
+            for c in self._load_categories():
+                if c["type_id"] == tid:
+                    slug = c.get("slug", "")
+                    break
+            if slug:
+                url = "%s/%s%s" % (self.host, slug, ("/page/%s" % page) if page > 1 else "")
+            else:
+                url = self.host + ("/page/%s" % page if page > 1 else "/")
+            items = self._html_list(url)
+            return {"list": items, "page": page,
+                    "pagecount": page + (1 if items else 0),
+                    "limit": len(items) or 20, "total": len(items)}
 
         items = []
         for post in data:
@@ -451,6 +532,19 @@ class _SpiderImpl(Spider):
 
         data, _ = self._fetch_json(f"/posts/{post_id}", {"_embed": "1"})
         if not isinstance(data, dict):
+            html = self._fetch_text("%s/%s.html" % (self.host, post_id))
+            if html:
+                tm = re.search(r"<title>(.*?)</title>", html, re.I | re.S)
+                title = re.sub(r"<[^>]+>", "", tm.group(1)).strip() if tm else str(post_id)
+                title = re.split(r"[-_|]", title)[0].strip() or str(post_id)
+                videos = self._extract_videos(html)
+                if videos:
+                    vod = {"vod_id": str(post_id), "vod_name": title, "vod_pic": "",
+                           "vod_content": title, "vod_remarks": "",
+                           "vod_play_from": "$$$".join(v[0] for v in videos),
+                           "vod_play_url": "$$$".join("%s$%s" % (v[2] or title, v[1]) for v in videos)}
+                    self._post_cache[post_id] = vod
+                    return {"list": [vod]}
             return {"list": []}
 
         vod = self._post_to_vod_detail(data)
@@ -664,8 +758,13 @@ class _SpiderImpl(Spider):
             "_embed": "1",
         })
 
-        if not isinstance(data, list):
-            return {"list": [], "page": page, "pagecount": 1, "limit": 20, "total": 0}
+        if not isinstance(data, list) or not data:
+            from urllib.parse import quote as _q
+            url = "%s/?s=%s%s" % (self.host, _q(key), ("&paged=%s" % page) if page > 1 else "")
+            items = self._html_list(url)
+            return {"list": items, "page": page,
+                    "pagecount": page + (1 if items else 0),
+                    "limit": len(items) or 20, "total": len(items)}
 
         items = []
         for item in data:
