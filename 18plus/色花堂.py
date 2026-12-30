@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 # @name 色花堂
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E8%89%B2%E8%8A%B1%E5%A0%82.py
-# @description 色花堂/98堂（OmniBox）。多域名池 + SITE_HOST 环境变量覆盖。DC IP 常被 CF 拦，家宽/代理可用。
+# @description 色花堂/98堂（OmniBox）。多域名池 + SITE_HOST 环境变量覆盖。DC/服务器 IP 常被 CF 拦（Just a moment），家宽可用。空列表时看日志。
 
 import os
 import re
 from urllib.parse import quote
 from spider_runner import OmniBox, run
 
-# 永久域名优先，免翻域名作备。旧 host ifxn.bwa09.com 已失效（验证页）。
+# 永久域名优先，免翻域名作备。98tang 系会 301 到 dmn12.vip 等。旧 host ifxn.bwa09.com 已失效（验证页）。
 HOSTS = [
     "https://sehuatang.net",
     "https://www.sehuatang.net",
@@ -19,6 +19,8 @@ HOSTS = [
     "https://www.98tang.com",
     "https://www.98t.la",
     "https://98tang.net",
+    "https://dmn12.vip",
+    "https://www.dmn12.vip",
 ]
 UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
 
@@ -69,12 +71,15 @@ async def _get(path, timeout=15):
             status = int((res.get("statusCode") or 0))
             # CF 挑战 / 验证页直接跳过
             low = body.lower()
-            if status in (403, 503) or "just a moment" in low or "cf-browser-verification" in low or "safeid=" in low:
-                last_err = "%s status=%s challenge" % (base, status)
+            if status in (403, 503) or "just a moment" in low or "cf-browser-verification" in low or "safeid=" in low or "performing security verification" in low:
+                last_err = "%s status=%s CF-challenge" % (base, status)
+                await OmniBox.log("warn", "[色花堂] %s" % last_err)
                 continue
-            if "forum.php" in body or "tid=" in body or "viewthread" in body or len(body) > 4000:
+            # 有帖子列表或足够长的页面即认为可用
+            if "forum.php" in body or "tid=" in body or "viewthread" in body or "threadlist" in body or len(body) > 8000:
+                await OmniBox.log("info", "[色花堂] ok host=%s len=%d" % (base, len(body)))
                 return body, base
-            last_err = "%s short/empty" % base
+            last_err = "%s short/empty len=%d" % (base, len(body))
         except Exception as e:
             last_err = "%s %s" % (base, e)
             continue
