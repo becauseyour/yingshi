@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/直播平台/熊猫直播.py
 # @description PandaLive 熊猫直播，游客可看房间，官网网页默认播放（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -364,6 +364,7 @@ class _SpiderImpl(Spider):
     def _live_play(self, vid):
         # 官方播放接口是 form: action=watch&userId=<主播ID>（curl 实测 200 带 m3u8）；
         # 旧版 JSON {play_id:...} 实测 400 result=false，直链从未通、一直兜底网页。
+        # DC IP 常被返回 "제재된 아이피입니다" (sanctioned IP)，此时回退官网播放页。
         uid = self._uid_of(vid)
         for attempt in (1, 2):
             headers = self._headers({'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -378,33 +379,45 @@ class _SpiderImpl(Spider):
                 try: j = r.json()
                 except Exception: j = None
                 ok = isinstance(j, dict) and bool(self._find_first_m3u8(j))
-                self._log('info', 'play 第%d次 uid=%s status=%s m3u8=%s body=%s'
-                          % (attempt, uid, r.status_code, ok, (r.text or '')[:200].replace('\n', ' ')))
+                msg = (j.get('message') or '')[:80] if isinstance(j, dict) else ''
+                self._log('info', 'play 第%d次 uid=%s status=%s m3u8=%s msg=%s' % (attempt, uid, r.status_code, ok, msg))
                 if ok:
                     return j
-                if attempt == 2:
-                    return j if isinstance(j, dict) else {'result': False, 'status': r.status_code}
+                if 'block' in str(j.get('errorData') or '') or '제재' in msg:
+                    self._log('warn', 'play IP blocked, fallback to webpage')
+                    return None
             if attempt == 1:
-                # 刷新会话再试一次：app_token + 换随机游客 Cookie（有登录 Cookie 时不动）
-                self._app_token()
-                if 'sessKey=' not in (self.extra_cookie or ''):
-                    self._cookie = self._make_cookie()
-        return {'result': False}
-    def _with_x_device_info(self, headers):
-        try: headers['x-device-info'] = json.dumps(self.x_device_info, separators=(',', ':'))
-        except Exception: headers['x-device-info'] = '{"t":"webPc","v":"1.0","ui":0}'
-        return headers
+                time.sleep(0.3)
+        return None
+    def _find_first_m3u8(self, obj):
+        if isinstance(obj, dict):
+            for v in obj.values():
+                r = self._find_first_m3u8(v)
+                if r: return r
+        elif isinstance(obj, list):
+            for v in obj:
+                r = self._find_first_m3u8(v)
+                if r: return r
+        elif isinstance(obj, str) and '.m3u8' in obj:
+            m = re.search(r'https?://[^\s"\\]+\.m3u8[^\s"\\]*', obj)
+            if m: return m.group(0)
+        return ''
+    def _play_headers(self):
+        return {'User-Agent': self.ua, 'Referer': self.base + '/', 'Origin': self.base}
+    def _to_vod(self, it):
+        code = str(it.get('code') or '')
+        uid = str(it.get('userId') or '')
+        title = str(it.get('title') or uid)
+        pic = str(it.get('userImg') or it.get('thumbUrl') or '')
+        return {'vod_id': '%s|%s|%s' % (code, uid, title), 'vod_name': title, 'vod_pic': pic, 'vod_remarks': 'LIVE'}
     def homeContent(self, filter):
-        classes = [{"type_name": "LIVE", "type_id": "live"}]
-        if filter:
-            filters = {"live": [{"key": "sort", "value": [
-                            {"n": "观看次数", "v": "user-N"}, {"n": "热门", "v": "hot-N"},
-                            {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"}
-                        ]}]}
-        else: filters = {}
+        classes = [{"type_id": "live", "type_name": "直播"}]
+        filters = {"live": [{"key": "sort", "value": [
+                        {"n": "观看次数", "v": "user-N"}, {"n": "热门", "v": "hot-N"},
+                        {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"}
+                    ]}]}
         return {"class": classes, "filters": filters}
     def homeVideoContent(self):
-        # 一次请求拉 60 条取 48（过滤留余量），不再多页聚合串行拉取
         items = self._list_live(page=1, page_size=60).get('list', [])
         self._log('info', 'home list=%d' % min(len(items), 48))
         return {"list": [self._to_vod(it) for it in items[:48]]}
@@ -425,8 +438,6 @@ class _SpiderImpl(Spider):
             if (order_by, only_new) == ('user', 'N') and (tid or '').lower() != 'live':
                 order_by, only_new = self._tid_to_sort(tid)
         except Exception: pass
-        # 单页请求即可（端点内部已三路容错）；旧版不足一页就聚合拉 12 页，
-        # 服务端网络慢时 handler 超时、列表为空。
         j = self._list_live(page=p, page_size=page_size, order_by=order_by, only_new=only_new)
         items = j.get('list', []); total = j.get('total') or 0
         pagecount = max(1, (total + page_size - 1) // page_size) if total else (p + 1 if len(items) >= page_size else p)
@@ -465,7 +476,9 @@ class _SpiderImpl(Spider):
                 uid=self._uid_of(vid)
                 return {"parse":1,"playUrl":"","url":f"{self.base}/play/{uid}","header":self._play_headers()}
             j = self._live_play(vid); m3u8 = self._find_first_m3u8(j) if isinstance(j, dict) else ''
-            if not m3u8: return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{self._uid_of(vid)}", "header": self._play_headers()}
+            if not m3u8:
+                self._log('info', 'direct m3u8 fail, fallback webpage uid=%s' % self._uid_of(vid))
+                return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{self._uid_of(vid)}", "header": self._play_headers()}
             return {"parse": 0, "playUrl": "", "url": m3u8, "header": self._play_headers()}
         except Exception: return {"parse": 1, "playUrl": "", "url": f"{self.base}", "header": self._play_headers()}
     def liveContent(self, url):
@@ -475,37 +488,16 @@ class _SpiderImpl(Spider):
             if m3u8: return {"parse": 0, "url": m3u8, "header": self._play_headers()}
         except Exception: pass
         return {"parse": 1, "url": f"{self.base}/play/{self._uid_of(url)}", "header": self._play_headers()}
-    def localProxy(self, param):
-        action = param.get('action') if isinstance(param, dict) else None
-        if action == 'play':
-            play_id = param.get('play_id', ''); j = self._live_play(play_id)
-            m3u8 = self._find_first_m3u8(j)
-            if m3u8: return self._redirect(m3u8)
-        return None
     def _redirect(self, url):
-        return {"code": 302, "headers": {"Location": url}}
-    def _find_first_m3u8(self, obj):
+        return {"parse": 0, "url": url, "header": self._play_headers()}
+    def _with_x_device_info(self, headers):
         try:
-            text = json.dumps(obj, ensure_ascii=False)
-            m = re.search(r'https?://[^\s"\\]+\.m3u8[^\s"\\]*', text)
-            if m: return m.group(0)
+            headers['X-Device-Info'] = json.dumps(self.x_device_info)
         except Exception: pass
-        return ''
-    def _play_headers(self):
-        return {'User-Agent': self.ua, 'Referer': self.base + '/', 'Origin': self.base}
-    def _to_vod(self, it):
-        title = it.get('title') or it.get('userNick') or it.get('userId') or 'LIVE'
-        pic = it.get('thumbUrl') or it.get('ivsThumbnail') or ''
-        user_id = it.get('userId', ''); play_id = it.get('code', user_id)
-        # 标题进 vod_id 前去掉分隔符，避免 detail/play 解析错位
-        safe_title = re.sub(r'[|#$]', ' ', str(title))
-        vod_id = f"{play_id}|{user_id}|{safe_title}"
-        remarks = f"观众 {it.get('user', 0)} | 点赞 {it.get('likeCnt', 0)}"
-        return {'vod_id': vod_id, 'vod_name': title, 'vod_pic': pic, 'vod_remarks': remarks}
-Spider=_SpiderImpl
+        return headers
 
 # ============================================================
-# OmniBox 入口：同步逻辑放线程跑，避免阻塞事件循环
+# OmniBox 入口
 # ============================================================
 import asyncio as _asyncio
 _SINGLETON=None
@@ -517,7 +509,6 @@ def _get_singleton():
         except Exception: pass
     return _SINGLETON
 async def _drain_logs():
-    # 同步逻辑在线程里攒的日志，统一经 OmniBox.log 输出（用户反馈时看这些行）
     try:
         for level,msg in _get_singleton().drain_logs():
             await OmniBox.log(level,msg)
@@ -569,8 +560,8 @@ async def detail(params,context):
                         if not ep: continue
                         if "$" in ep: n,pid=ep.split("$",1)
                         else: n,pid=ep,ep
-                        eps.append({"name":n,"playId":pid})
-                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "小七专线","episodes":eps})
+                        eps.append({"name":n                        n,"playId":pid})
+                    if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "官网网页","episodes":eps})
                 vod["vod_play_sources"]=sources
             out.append(vod)
         return {"list":out}
@@ -587,7 +578,7 @@ async def search(params,context):
         await OmniBox.log("error","[search] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
 async def play(params,context):
     p=params or {}; pid=str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
-    flag=str(p.get("flag") or p.get("source") or "小七专线")
+    flag=str(p.get("flag") or p.get("source") or "官网网页")
     if not pid: return {"urls":[],"flag":flag,"parse":0,"header":{}}
     try:
         raw=await _call(_get_singleton().playerContent,flag,pid,[]) or {}
