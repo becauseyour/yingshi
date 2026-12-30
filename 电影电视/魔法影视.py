@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 魔法影视
-# @version 1.1.1
+# @version 1.1.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/魔法影视.py
 # @description 魔法影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -18,7 +18,7 @@ PAGE_SIZE = 20
 COUNT_RE = re.compile(r"共\s*\d+\s*(?:集|首|部|个|条|话|片段)|解析汇聚")
 
 
-def format_remarks(brand="蝴蝶影视", meta=""):
+def format_remarks(brand="小七影视", meta=""):
     clean_meta = str(meta or "").strip()
     clean_meta = re.sub(r"[\r\n\t]+", " ", clean_meta).strip()
     if clean_meta:
@@ -106,10 +106,10 @@ class Spider:
         self.mfSalt = ("mfys-api"+"-guard-v1")
         self.mfClient = "web"
         self.referer = ("h"+"ttp://l98.cn/")
-        self.brandName = "蝴蝶影视"
+        self.brandName = "小七影视"
         self.brandActor = "🦋 TG群: @tvshare23"
-        self.brandDirector = "🦋 蝴蝶影视"
-        self.lineName = "🦋 蝴蝶专线"
+        self.brandDirector = "小七影视"
+        self.lineName = "小七专线"
         self._ua = ('M'+'ozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
         self.options = {}
         self.classes = [
@@ -382,7 +382,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "🦋 蝴蝶影视交流群: @tvshare23",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

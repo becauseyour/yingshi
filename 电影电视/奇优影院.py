@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 奇优影院
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/奇优影院.py
 # @description 奇优影院（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -17,7 +17,7 @@ PAGE_SIZE = 24
 RELATED_CAP = 20
 
 
-def format_remarks(brand="蝴蝶影视", meta=""):
+def format_remarks(brand="小七影视", meta=""):
     clean_meta = str(meta or "").strip()
     clean_meta = re.sub(r"[\r\n\t]+", " ", clean_meta).strip()
     if clean_meta:
@@ -101,10 +101,10 @@ class Spider:
         self.net = _OmniNet()
         self.siteName = "奇优影院"
         self.siteUrl = ("https"+"://www.qyvod.com")
-        self.brandName = "蝴蝶影视"
+        self.brandName = "小七影视"
         self.brandActor = "🦋 TG群: @tvshare23"
-        self.brandDirector = "🦋 蝴蝶影视"
-        self.lineName = "🦋 蝴蝶专线"
+        self.brandDirector = "小七影视"
+        self.lineName = "小七专线"
         self.posterRatio = 0.67
         self._ua = ('Mozill'+'a/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
         self.options = {}
@@ -571,7 +571,7 @@ class Spider:
         for _i in range(28):
             rule += "━"
         return [
-            "🦋 蝴蝶影视交流群: @tvshare23",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

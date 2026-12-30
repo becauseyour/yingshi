@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 绅士影视
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/绅士影视.py
 # @description 绅士影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -19,7 +19,7 @@ COUNT_PATTERN = re.compile(
 )
 
 
-def format_remarks(brand="蝴蝶影视", meta=""):
+def format_remarks(brand="小七影视", meta=""):
     clean_meta = str(meta or "").strip()
     clean_meta = re.sub(r"[\r\n\t]+", " ", clean_meta).strip()
     if clean_meta:
@@ -571,9 +571,9 @@ class Spider:
         self.net = _OmniNet()
         self.siteName = "绅士影视"
         self.siteUrl = ("https:"+"//api.ffzyapi.com")
-        self.brandName = "蝴蝶影视"
+        self.brandName = "小七影视"
         self.brandActor = "🦋 TG群: @tvshare23"
-        self.brandDirector = "🦋 蝴蝶影视"
+        self.brandDirector = "小七影视"
         self.ua = ("Mozilla/"+"5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36")
         self.options = {}
         self.srcMap = {}
@@ -1005,7 +1005,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "🦋 蝴蝶影视交流群: @tvshare23",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

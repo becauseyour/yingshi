@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 阿福影视
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/阿福影视.py
 # @description 阿福影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -18,7 +18,7 @@ PAGE_SIZE = 24
 COUNT_RE = re.compile(r"共\s*\d+\s*(?:集|首|部|个|条|话|片段)")
 
 
-def format_remarks(brand="蝴蝶影视", meta=""):
+def format_remarks(brand="小七影视", meta=""):
     clean_meta = str(meta or "").strip()
     clean_meta = re.sub(r"[\r\n\t]+", " ", clean_meta).strip()
     if clean_meta:
@@ -102,9 +102,9 @@ class Spider:
         self.net = _OmniNet()
         self.siteName = "阿福影视"
         self.siteUrl = ("https"+"://www.pbpb.tv")
-        self.brandName = "蝴蝶影视"
+        self.brandName = "小七影视"
         self.brandActor = "🦋 TG群: @tvshare23"
-        self.brandDirector = "🦋 蝴蝶影视"
+        self.brandDirector = "小七影视"
         self.posterRatio = 0.67
         self._ua = ('Mozill'+'a/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1')
         self.options = {}
@@ -536,7 +536,7 @@ class Spider:
                 if href and c_name:
                     episodes.append(c_name + "$" + json.dumps({"playPath": href}, ensure_ascii=False))
             if episodes:
-                line_name = "🦋 蝴蝶专线 " + str(idx + 1)
+                line_name = "小七专线 " + str(idx + 1)
                 if idx < len(tabs):
                     raw_tab = tabs[idx]
                     if raw_tab and any(k in raw_tab for k in ("线", "路", "源", "专", "播")):
@@ -626,7 +626,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "🦋 蝴蝶影视交流群: @tvshare23",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 北斗影院
-# @version 1.1.1
+# @version 1.1.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/北斗影院.py
 # @description 北斗影院（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import base64
@@ -16,7 +16,7 @@ TIMEOUT_MS = 0X1F40
 PAGE_SIZE = 24
 
 
-def format_remarks(brand="蝴蝶影视", meta=""):
+def format_remarks(brand="小七影视", meta=""):
     clean_meta = str(meta or "").strip()
     clean_meta = re.sub(r"[\r\n\t]+", " ", clean_meta).strip()
     if clean_meta:
@@ -394,7 +394,7 @@ class Spider:
                 "vod_id": href,
                 "vod_name": title,
                 "vod_pic": pic,
-                ("vod_re"+"marks"): format_remarks("蝴蝶影视", remark),
+                ("vod_re"+"marks"): format_remarks("小七影视", remark),
                 "style": {"type": "rect", "ratio": 0.67},
             })
         return items
@@ -518,9 +518,9 @@ class Spider:
             "vod_bg": pic,
             ("v"+"od_background"): pic,
             ('v'+'od_banner'): pic,
-            ('v'+'od_remarks'): format_remarks("蝴蝶影视", ("全" + str(len(episodes)) + "集") if episodes else ""),
+            ('v'+'od_remarks'): format_remarks("小七影视", ("全" + str(len(episodes)) + "集") if episodes else ""),
             ("vod"+"_actor"): "🦋 TG群: @tvshare23",
-            ('vod'+'_director'): "🦋 蝴蝶影视",
+            ('vod'+'_director'): "小七影视",
             ('vod_cont'+'ent'): self._build_content(desc, title, "影视", "🦋 北斗专线", detail_path, related_names),
             ("vod_cla"+"ss"): "影视",
             "style": {"type": "rect", "ratio": 0.67},
@@ -593,7 +593,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "🦋 蝴蝶影视交流群: @tvshare23",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.domain,
             rule
         ]

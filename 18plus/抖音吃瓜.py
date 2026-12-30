@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 抖音吃瓜
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/抖音吃瓜.py
 # @description 抖音吃瓜（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -17,9 +17,9 @@ DEFAULT_HOST = ("http"+"s://dychigua.com")
 DEFAULT_PIC_CDN = ('ht'+'tps://pic.gyezbp.cn')
 UA = ('Mozilla/'+'5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36')
 BRAND_ACTOR = "🦋 TG群: @tvshare23"
-BRAND_DIRECTOR = "🦋 蝴蝶影视"
-BRAND = "蝴蝶影视"
-PLAY_FROM = "蝴蝶专线"
+BRAND_DIRECTOR = "小七影视"
+BRAND = "小七影视"
+PLAY_FROM = "小七专线"
 TIMEOUT_MS = 8_000
 PAGE_SIZE = 20
 POSTER_RATIO = 2.03
@@ -579,10 +579,10 @@ class Spider:
                         post_date = m_dash.group(1).strip()
             pic = self._format_poster(self._extract_card_pic(inner))
             if is_feed:
-                remarks = "蝴蝶影视 | 连刷起播"
+                remarks = "小七影视 | 连刷起播"
                 vod_id = "feed@@" + aid + "@@" + quote(name, safe="")
             else:
-                remarks = "蝴蝶影视 | " + (post_date if post_date else "现场实录")
+                remarks = "小七影视 | " + (post_date if post_date else "现场实录")
                 vod_id = aid + "@@" + quote(name, safe="")
             items.append({
                 "aid": aid,
@@ -725,7 +725,7 @@ class Spider:
 
     def _brand_block(self):
         lines = [
-            "🦋 蝴蝶影视官方交流群：@tvshare23",
+            "小七影视官方交流群：@tvshare23",
             "当前主站：" + self.host,
             "".join("━" for _ in range(28)),
             "".join("━" for _ in range(7)),
@@ -875,7 +875,7 @@ class Spider:
             ("vod_bann"+"er"): poster,
             ("v"+"od_actor"): BRAND_ACTOR,
             ('v'+'od_director'): BRAND_DIRECTOR,
-            ('vo'+'d_remarks'): "蝴蝶影视 | 连刷流 " + str(len(episodes)) + " 条",
+            ('vo'+'d_remarks'): "小七影视 | 连刷流 " + str(len(episodes)) + " 条",
             ('vod_co'+'ntent'): self._summary(desc, title, aid),
             ('v'+'od_play_from'): PLAY_FROM,
             ("v"+"od_play_url"): "#".join(episodes),
@@ -912,9 +912,9 @@ class Spider:
         if not episodes:
             return None
         if len(episodes) > 1:
-            remarks = "蝴蝶影视 | 共" + str(len(episodes)) + "个片段"
+            remarks = "小七影视 | 共" + str(len(episodes)) + "个片段"
         else:
-            remarks = "蝴蝶影视 | 正片实录"
+            remarks = "小七影视 | 正片实录"
         vod = {
             "vod_id": video_id,
             "vod_name": title,
