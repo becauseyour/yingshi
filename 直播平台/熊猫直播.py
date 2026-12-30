@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.0.3
+# @version 1.0.4
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/直播平台/熊猫直播.py
 # @description PandaLive 熊猫直播，游客可看房间，官网网页默认播放（OmniBox 适配版）
 from spider_runner import OmniBox, run
