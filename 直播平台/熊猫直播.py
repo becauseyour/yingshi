@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.0.4
+# @version 1.1.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/直播平台/熊猫直播.py
-# @description PandaLive 熊猫直播，游客可看房间，官网网页默认播放（OmniBox 适配版）
+# @description PandaLive 熊猫直播（OmniBox）。优先第三方聚合直链(5721004.xyz)，官方API兜底。支持连刷/成人/密码房筛选。
 from spider_runner import OmniBox, run
 
 # ---- OmniBox 宿主 stub（原框架基类等价物） ----
@@ -160,6 +160,7 @@ class _SpiderImpl(Spider):
     # cache-api 游客接口（含约四成成人房，过滤后使用）。用户服务端网络下
     # 单用 api 域名曾列表为空，三接口容错的 JS 版曾被用户确认可用。
     CACHE_API = 'https://cache-api.pandalive.co.kr'
+    AGG_HOST = 'https://5721004.xyz'
     def __init__(self):
         super().__init__()
         self.base = 'https://www.pandalive.co.kr'; self.api = 'https://api.pandalive.co.kr'; self.session = requests.Session()
@@ -258,6 +259,65 @@ class _SpiderImpl(Spider):
         self._log('info', '%s status=%s raw=%d filtered=%d total=%d body=%s'
                   % (ep, r.status_code, len(raw), len(items), total, text[:200].replace('\n', ' ')))
         return items, total
+
+    def _load_agg(self):
+        """从第三方聚合站拉 list.m3u + list.json，返回带直链的房间列表。失败返回 []。"""
+        try:
+            m3u = self.session.get(self.AGG_HOST + "/player/list.m3u",
+                                   headers={"User-Agent": self.ua, "Referer": self.AGG_HOST + "/"},
+                                   timeout=8).text or ""
+            jtxt = self.session.get(self.AGG_HOST + "/player/list.json",
+                                    headers={"User-Agent": self.ua, "Referer": self.AGG_HOST + "/"},
+                                    timeout=8).text or ""
+        except Exception as e:
+            self._log("warn", "agg fetch fail: %r" % (e,))
+            return []
+        # parse m3u
+        meta = {}
+        lines = m3u.split("\n")
+        for i, line in enumerate(lines):
+            if line.startswith("#EXTINF") and i + 1 < len(lines):
+                parts = line.split(",")
+                uid = parts[1].strip() if len(parts) >= 2 else ""
+                nick_meta = ",".join(parts[2:]).strip() if len(parts) > 2 else ""
+                tags = re.findall(r"\[([^\]]+)\]", nick_meta)
+                nick = re.sub(r"\[[^\]]*\]", "", nick_meta).strip() or uid
+                url = lines[i + 1].strip()
+                if uid and url.startswith("http"):
+                    meta[uid] = {"url": url, "tags": tags, "nick": nick,
+                                 "isRecorded": "录" in tags, "isFan": "粉" in tags}
+        # parse json
+        try:
+            obj = json.loads(jtxt)
+            raw = obj.get("list") if isinstance(obj, dict) else None
+        except Exception:
+            raw = None
+        if not isinstance(raw, list):
+            raw = []
+        by_uid = {str(it.get("userId") or ""): it for it in raw if isinstance(it, dict)}
+        out = []
+        for uid, mm in meta.items():
+            m = by_uid.get(uid) or {}
+            nick = m.get("userNick") or mm["nick"] or uid
+            title = m.get("title") or nick
+            out.append({
+                "code": m.get("code") or "",
+                "userId": uid,
+                "userNick": nick,
+                "title": title,
+                "userImg": m.get("thumbUrl") or m.get("userImg") or "",
+                "thumbUrl": m.get("thumbUrl") or "",
+                "isAdult": bool(m.get("isAdult")),
+                "isPw": bool(m.get("isPw")),
+                "type": m.get("type") or "",
+                "isRecorded": mm["isRecorded"],
+                "isFan": mm["isFan"],
+                "user": int(m.get("user") or 0),
+                "streamUrl": mm["url"],
+            })
+        self._log("info", "agg loaded %d rooms" % len(out))
+        return out
+
     def _leg_api(self, ep, path, form):
         headers = self._headers({'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'})
         r = self.session.post(self.api + path, data=form, headers=headers, timeout=6)
@@ -395,13 +455,26 @@ class _SpiderImpl(Spider):
         except Exception: headers['x-device-info'] = '{"t":"webPc","v":"1.0","ui":0}'
         return headers
     def homeContent(self, filter):
-        classes = [{"type_name": "LIVE", "type_id": "live"}]
+        classes = [
+            {"type_name": "连刷", "type_id": "feed"},
+            {"type_name": "LIVE", "type_id": "live"},
+        ]
         if filter:
-            filters = {"live": [{"key": "sort", "value": [
-                            {"n": "观看次数", "v": "user-N"}, {"n": "热门", "v": "hot-N"},
-                            {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"}
-                        ]}]}
-        else: filters = {}
+            filters = {
+                "live": [
+                    {"key": "type", "name": "类型", "value": [
+                        {"n": "全部", "v": "all"}, {"n": "19+", "v": "adult"},
+                        {"n": "密码房", "v": "pw"}, {"n": "粉丝房", "v": "fan"},
+                        {"n": "录播", "v": "recorded"},
+                    ]},
+                    {"key": "sort", "name": "排序", "value": [
+                        {"n": "观看次数", "v": "user-desc"}, {"n": "热门", "v": "hot-N"},
+                        {"n": "最新", "v": "new-N"}, {"n": "新人", "v": "user-Y"},
+                    ]},
+                ]
+            }
+        else:
+            filters = {}
         return {"class": classes, "filters": filters}
     def homeVideoContent(self):
         # 一次请求拉 60 条取 48（过滤留余量），不再多页聚合串行拉取
@@ -409,6 +482,48 @@ class _SpiderImpl(Spider):
         self._log('info', 'home list=%d' % min(len(items), 48))
         return {"list": [self._to_vod(it) for it in items[:48]]}
     def categoryContent(self, tid, pg, filter, extend):
+        # 优先聚合站直链列表
+        try:
+            agg = self._load_agg()
+        except Exception:
+            agg = []
+        if agg:
+            page_size = 24; p = 1
+            try: p = max(1, int(pg))
+            except Exception: pass
+            cid = str(tid or "").lower()
+            if cid == "feed":
+                # 连刷：返回热门前几作为入口
+                top = sorted(agg, key=lambda x: -int(x.get("user") or 0))[:3]
+                cards = [{"vod_id": "feed_%s" % (x.get("userId") or ""),
+                          "vod_name": "🔥 " + str(x.get("userNick") or x.get("title") or ""),
+                          "vod_pic": x.get("thumbUrl") or x.get("userImg") or "",
+                          "vod_remarks": "连刷 | %s人" % (x.get("user") or 0)} for x in top]
+                return {"page": 1, "pagecount": 1, "limit": 3, "total": len(cards), "list": cards}
+            ext = extend if isinstance(extend, dict) else {}
+            ft = str(ext.get("type") or "all")
+            if ft == "adult":
+                agg = [x for x in agg if x.get("isAdult")]
+            elif ft == "pw":
+                agg = [x for x in agg if x.get("isPw")]
+            elif ft == "fan":
+                agg = [x for x in agg if x.get("isFan") or x.get("type") == "fan"]
+            elif ft == "recorded":
+                agg = [x for x in agg if x.get("isRecorded")]
+            st = str(ext.get("sort") or "")
+            if st.startswith("user"):
+                agg.sort(key=lambda x: -int(x.get("user") or 0))
+            start = (p - 1) * page_size
+            page_items = agg[start:start + page_size]
+            cards = [{"vod_id": "%s|%s|%s" % (x.get("code") or "", x.get("userId") or "", x.get("title") or ""),
+                      "vod_name": str(x.get("title") or x.get("userNick") or ""),
+                      "vod_pic": x.get("thumbUrl") or x.get("userImg") or "",
+                      "vod_remarks": "LIVE | %s人" % (x.get("user") or 0)} for x in page_items]
+            total = len(agg)
+            pagecount = max(1, (total + page_size - 1) // page_size)
+            self._log("info", "category agg tid=%s page=%d list=%d total=%d" % (tid, p, len(cards), total))
+            return {"page": p, "pagecount": pagecount, "limit": page_size, "total": total, "list": cards}
+        # 官方 API 兜底
         page_size = 24; p = 1
         try: p = max(1, int(pg))
         except Exception: pass
@@ -456,16 +571,27 @@ class _SpiderImpl(Spider):
         return {"list": result, "page": 1}
     def playerContent(self, flag, id, vipFlags):
         try:
+            # 优先从聚合站拿直链
+            try:
+                agg = self._load_agg()
+            except Exception:
+                agg = []
+            uid = self._uid_of(str(id or ""))
+            for x in agg:
+                if str(x.get("userId") or "") == uid and x.get("streamUrl"):
+                    self._log("info", "play use agg stream uid=%s" % uid)
+                    return {"parse": 0, "playUrl": "", "url": x["streamUrl"],
+                            "header": {"User-Agent": self.ua, "Referer": self.AGG_HOST + "/", "Origin": self.AGG_HOST}}
+            # 官方 API 兜底
             mode='web'
             if '@' in str(id) and str(id).split('@',1)[0] in ('web','direct'):
                 mode,vid=str(id).split('@',1)
             else:
                 vid=id; mode='direct' if '直链' in str(flag) else 'web'
             if mode=='web':
-                uid=self._uid_of(vid)
                 return {"parse":1,"playUrl":"","url":f"{self.base}/play/{uid}","header":self._play_headers()}
             j = self._live_play(vid); m3u8 = self._find_first_m3u8(j) if isinstance(j, dict) else ''
-            if not m3u8: return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{self._uid_of(vid)}", "header": self._play_headers()}
+            if not m3u8: return {"parse": 1, "playUrl": "", "url": f"{self.base}/play/{uid}", "header": self._play_headers()}
             return {"parse": 0, "playUrl": "", "url": m3u8, "header": self._play_headers()}
         except Exception: return {"parse": 1, "playUrl": "", "url": f"{self.base}", "header": self._play_headers()}
     def liveContent(self, url):
@@ -569,7 +695,7 @@ async def detail(params,context):
                         if not ep: continue
                         if "$" in ep: n,pid=ep.split("$",1)
                         else: n,pid=ep,ep
-                        eps.append({"name": n, "playId": pid})
+                        eps.append({"name":n,"playId":pid})
                     if eps: sources.append({"name":froms[i] if i<len(froms) and froms[i] else "小七专线","episodes":eps})
                 vod["vod_play_sources"]=sources
             out.append(vod)
