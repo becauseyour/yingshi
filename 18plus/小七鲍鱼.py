@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 小七鲍鱼
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/小七鲍鱼.py
 # @description 小七鲍鱼（OmniBox 适配版）：多站点成人聚合，未成年编码分类已过滤
 from spider_runner import OmniBox, run
@@ -196,8 +196,16 @@ _MINOR_RE = re.compile(
     re.I)
 _MINOR_SITES = ("teenxy|", "pornyteen|", "group|site:teenxy", "group|site:pornyteen")
 
+# 2027-01-01 核对99条被删分类后恢复的纯误伤普通成人分类（young 仅为年轻妻子/年轻男士的成人风格词）
+_CAT_ALLOW = {
+    "av123|genres/young-wifeyoung-wife": "123AV·年轻妻子",
+    "av123|genres/c8cd504489": "123AV·年轻男士",
+}
+
 def _cat_blocked(t, n=""):
     t = str(t or ""); n = str(n or "")
+    if t in _CAT_ALLOW:
+        return False
     if t.startswith(_MINOR_SITES):
         return True
     return bool(_MINOR_RE.search(t + " " + n))
@@ -227,8 +235,8 @@ def _official_cats():
         return []
 def _merge_official(cats):
     seen = {t for t, _n in cats}
-    return [(t, n) for t, n in cats if not _cat_blocked(t, n)] + \
-        [(t, n) for t, n in _official_cats()
+    return [(t, _CAT_ALLOW.get(t, n)) for t, n in cats if not _cat_blocked(t, n)] + \
+        [(t, _CAT_ALLOW.get(t, n)) for t, n in _official_cats()
          if t not in seen and not _cat_blocked(t, n)]
 class Spider(BaseSpider):
     HOST = ('h'+'ttps://teenxy.com')
