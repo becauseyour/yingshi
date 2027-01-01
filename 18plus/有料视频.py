@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 有料视频
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/有料视频.py
 # @description 有料视频（OmniBox）游客态 + AES解密
 
@@ -20,6 +20,7 @@ INIT_HOSTS = [
 ]
 FALLBACK_CATS = [
     ("0", "最新更新"),
+    ("348", "18岁"),
     ("44", "乱伦禁忌"), ("320", "热点爆料"),
     ("359", "SM调教"), ("38", "国产精选"), ("48", "极致稀缺"),
     ("41", "福利博主"), ("37", "成人厂牌"), ("39", "日韩AV"),
