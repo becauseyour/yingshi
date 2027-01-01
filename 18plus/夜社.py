@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.7
+# @version 1.0.8
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）
 
 import json
 import re
 import base64
+import gzip
 from urllib.parse import quote, unquote
 from spider_runner import OmniBox, run
 
@@ -50,11 +51,23 @@ async def _domain():
             if dm:
                 _dom = dm.group(1)
                 return _dom
-    return ""
+    # 短链跳转后 URL 拿不到时用随机线路子域，服务端会 302 到有效子域
+    import random, string
+    _dom = "https://" + "".join(random.choices(string.ascii_lowercase + string.digits, k=13)) + ".zengsuji365.com"
+    return _dom
 
 def _decode(text):
-    if not text or 'var a="' not in text:
-        return text or ""
+    if not text:
+        return ""
+    # 新版混淆：atob("<base64 gzip>") + pako inflate
+    m = re.search(r'atob\("([A-Za-z0-9+/=]{100,})"\)', text)
+    if m:
+        try:
+            return gzip.decompress(base64.b64decode(m.group(1))).decode("utf-8", "ignore")
+        except Exception:
+            pass
+    if 'var a="' not in text:
+        return text
     s = text.find('var a="') + 7
     e = text.find('"', s)
     if e <= s:
@@ -98,6 +111,8 @@ async def home(params, context):
         m = re.match(r"(https?://[^/?]+)", final)
         if m and "ysurl" not in m.group(1):
             _dom = m.group(1)
+        if not items:
+            await OmniBox.log("warn", "[yeshe] home empty final=%s body_len=%s" % (final, len(body or "")))
         return {"class": classes, "list": items[:30], "filters": {}}
     except Exception:
         return {"class": FALLBACK_CLASSES, "list": [], "filters": {}}
@@ -105,7 +120,7 @@ async def home(params, context):
 async def category(params, context):
     try:
         p = params or {}
-        tid = str(p.get("categoryId") or "13")
+        tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "13")
         page = int(p.get("page") or 1)
         dom = await _domain()
         if not dom:
@@ -113,6 +128,8 @@ async def category(params, context):
         path = f"/type/{tid}-{page}.html" if page > 1 else f"/type/{tid}.html"
         _, body = await _req(dom + path)
         items = _cards(_decode(body))
+        if not items:
+            await OmniBox.log("warn", "[yeshe] category empty tid=%s page=%s body_len=%s" % (tid, page, len(body or "")))
         return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 15 else 0), "total": len(items)}
     except Exception:
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -120,7 +137,7 @@ async def category(params, context):
 async def search(params, context):
     try:
         p = params or {}
-        key = (p.get("keyword") or "").strip()
+        key = (p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
         page = int(p.get("page") or 1)
         if not key:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -148,14 +165,14 @@ async def detail(params, context):
         tm = re.search(r"<title>([^<]+)</title>", html or "")
         title = tm.group(1).split(" - ")[0].strip() if tm else vid
         return {"list": [{"vod_id": vid, "vod_name": title, "vod_pic": "",
-                          "vod_play_sources": [{"name": "夜社", "episodes": [{"name": "播放", "playId": f"/play/{vid}/1/1.html"}]}]}]}
+                          "vod_play_sources": [{"name": "小七专线", "episodes": [{"name": "播放", "playId": f"/play/{vid}/1/1.html"}]}]}]}
     except Exception:
         return {"list": []}
 
 async def play(params, context):
     try:
         p = params or {}
-        pid = str(p.get("playId") or "").strip()
+        pid = str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
         dom = await _domain() or "https://yeshe.tv"
         headers = {"User-Agent": UA, "Referer": dom + "/"}
         if pid.startswith("http") and re.search(r"\.(m3u8|mp4)", pid, re.I):
@@ -177,7 +194,7 @@ async def play(params, context):
                     return {"urls": [{"name": "播放", "url": url}], "parse": 0, "header": headers}
             except Exception:
                 pass
-        return {"urls": [{"name": "播放", "url": pid}], "parse": 1, "header": headers}
+        return {"urls": [{"name": "播放", "url": dom + path}], "parse": 1, "header": headers}
     except Exception:
         return {"urls": [], "parse": 0, "header": {}}
 

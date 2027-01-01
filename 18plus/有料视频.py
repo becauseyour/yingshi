@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 有料视频
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/有料视频.py
 # @description 有料视频（OmniBox）游客态 + AES解密
 
@@ -11,7 +11,7 @@ import time
 import urllib.parse
 from spider_runner import OmniBox, run
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
+UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 SALT = "a2ef62227536ab01"
 INIT_HOSTS = [
     "https://init.ylapi2028.com/api",
@@ -20,7 +20,7 @@ INIT_HOSTS = [
 ]
 FALLBACK_CATS = [
     ("0", "最新更新"),
-    ("348", "17岁"), ("44", "乱伦禁忌"), ("320", "热点爆料"),
+    ("44", "乱伦禁忌"), ("320", "热点爆料"),
     ("359", "SM调教"), ("38", "国产精选"), ("48", "极致稀缺"),
     ("41", "福利博主"), ("37", "成人厂牌"), ("39", "日韩AV"),
     ("40", "欧美性爱"), ("262", "性爱课堂"), ("43", "二次元"),
@@ -194,11 +194,14 @@ async def _init():
                 _token=str(pi.get("token") or "")
                 _uid=str(pi.get("uid") or "")
                 return True
+        else:
+            await OmniBox.log("warn",f"[youliao] init fail host={host} resp={str(env)[:120]}")
     return False
 
 async def _call(path,body=None):
     if not await _init():
-        return None
+        if not await _init():
+            return None
     url=_api_base.rstrip("/")+"/"+path.lstrip("/")
     raw=await _post(url,body or {})
     env=_parse_resp(raw)
@@ -220,12 +223,34 @@ def _vod(x):
     return {"vod_id":str(vid),"vod_name":title,"vod_pic":pic,"vod_remarks":remarks}
 
 async def home(params,context):
-    return {"class":[{"type_id":i,"type_name":n} for i,n in FALLBACK_CATS],"list":[],"filters":{}}
+    classes=[{"type_id":i,"type_name":n} for i,n in FALLBACK_CATS]
+    items=[]
+    try:
+        data=await _call("/video/new_update_list",{"page":1})
+        if isinstance(data,dict):
+            for g in data.get("list") or []:
+                if isinstance(g,dict):
+                    for x in g.get("list") or []:
+                        v=_vod(x)
+                        if v: items.append(v)
+            if not items:
+                for x in data.get("list") or []:
+                    v=_vod(x)
+                    if v: items.append(v)
+        elif isinstance(data,list):
+            for x in data:
+                v=_vod(x)
+                if v: items.append(v)
+    except Exception as e:
+        await OmniBox.log("error",f"[youliao] home {type(e).__name__}: {e}")
+    if not items:
+        await OmniBox.log("warn","[youliao] home empty (init/captcha?)")
+    return {"class":classes,"list":items[:30],"filters":{}}
 
 async def category(params,context):
     try:
         p=params or {}
-        tid=str(p.get("categoryId") or p.get("type_id") or "0")
+        tid=str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "0")
         page=int(p.get("page") or 1)
         if tid=="0":
             data=await _call("/video/new_update_list",{"page":page})
@@ -251,13 +276,13 @@ async def category(params,context):
                     items.append(v)
         return {"list":items,"page":page,"pagecount":page+(1 if len(items)>=20 else 0),"total":len(items)}
     except Exception as e:
-        await OmniBox.log("error",f"[category] {e}")
+        await OmniBox.log("error",f"[youliao] category {type(e).__name__}: {e}")
         return {"list":[],"page":1,"pagecount":0,"total":0}
 
 async def search(params,context):
     try:
         p=params or {}
-        key=(p.get("keyword") or "").strip()
+        key=(p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
         page=int(p.get("page") or 1)
         if not key:
             return {"list":[],"page":1,"pagecount":0,"total":0}
@@ -270,7 +295,7 @@ async def search(params,context):
                     items.append(v)
         return {"list":items,"page":page,"pagecount":1,"total":len(items)}
     except Exception as e:
-        await OmniBox.log("error",f"[search] {e}")
+        await OmniBox.log("error",f"[youliao] search {type(e).__name__}: {e}")
         return {"list":[],"page":1,"pagecount":0,"total":0}
 
 async def detail(params,context):
@@ -291,21 +316,21 @@ async def detail(params,context):
             url=url.replace("index2.m3u8","index.m3u8")
         eps=[{"name":"播放","playId":url}] if url else []
         return {"list":[{"vod_id":vid,"vod_name":title,"vod_pic":pic,
-                          "vod_play_sources":[{"name":"有料","episodes":eps}]}]}
+                          "vod_play_sources":[{"name":"小七专线","episodes":eps}]}]}
     except Exception as e:
-        await OmniBox.log("error",f"[detail] {e}")
+        await OmniBox.log("error",f"[youliao] detail {type(e).__name__}: {e}")
         return {"list":[]}
 
 async def play(params,context):
     try:
         p=params or {}
-        pid=str(p.get("playId") or "").strip()
+        pid=str(p.get("playId") or p.get("id") or p.get("url") or "").strip()
         headers={"User-Agent":UA,"Referer":"https://fbslur.tazitev.cn/"}
         if pid.startswith("http"):
             return {"urls":[{"name":"播放","url":pid}],"parse":0,"header":headers}
         return {"urls":[],"parse":0,"header":{}}
     except Exception as e:
-        await OmniBox.log("error",f"[play] {e}")
+        await OmniBox.log("error",f"[youliao] play {type(e).__name__}: {e}")
         return {"urls":[],"parse":0,"header":{}}
 
 if __name__=="__main__":
