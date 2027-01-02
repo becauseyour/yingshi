@@ -1,10 +1,10 @@
 // @name 91porn
-// @version 2.0.0
+// @version 2.0.1
 // @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.js
 
 /**
- * 91porn — OmniBox JS v2.0.0
+ * 91porn — OmniBox JS v2.0.1
  * Python 版在用户 OmniBox 服务端列表一直为空（VM 通），改 Node https 直连，
  * 不依赖 OmniBox.request 抓站。功能与 py v1.0.6 对齐：
  * 域名池并行竞速、好标记优先判定、home 多路径兜底、登录墙标记、标题过滤。
@@ -20,10 +20,10 @@ const TITLE_BLOCKLIST = ["萝莉", "幼女", "幼齒", "幼齿", "小学生", "�
 const AD_TITLE_KEYWORDS = ["广告", "sponsor", "推广", "赞助"];
 
 const HOSTS = [
+  "https://716.sol148.com/",
   "https://sp2026.com/",
   "https://a.26702.app/",
   "https://a.91kp.net/",
-  "https://716.sol148.com/",
   "https://91porn.com/",
   "https://9p234.com/",
   "https://btc620.com/",
@@ -154,6 +154,19 @@ function contentOk(text) {
   return false;
 }
 
+// detail/ev 页校验放宽（v1.0.1 行为）：ev 页可能只有播放器、viewkey 不足 3 个，
+function detailOk(text) {
+  if (!text || String(text).trim().length < 300) return false;
+  const t = String(text);
+  if (/just a moment|attention required/i.test(t.slice(0, 4000))) return false;
+  return t.includes("view_video.php") || t.includes("strencode")
+    || t.includes("最新视频仅限登录") || /\.mp4|\.m3u8/i.test(t);
+}
+
+function hostOf(url) {
+  try { return new URL(url).origin + "/"; } catch (e) { return state.host; }
+}
+
 function cleanText(s) {
   if (!s) return "";
   return String(s)
@@ -169,7 +182,7 @@ function titleSnippet(text) {
   return m ? cleanText(m[1]).slice(0, 40) : "";
 }
 
-async function fetchRace(url, referer, timeout = 8000) {
+async function fetchRace(url, referer, timeout = 8000, validator) {
   // 域名并行竞速，首个内容合格者胜出，总预算约 timeout 秒。
   const order = [state.host].concat(HOSTS.filter((h) => h !== state.host));
   const targets = [];
@@ -198,11 +211,11 @@ async function fetchRace(url, referer, timeout = 8000) {
     for (const { host, target } of targets) {
       requestOnce(target, referer || host, timeout, race).then(async (res) => {
         if (done) return;
-        if (res.status === 200 && contentOk(res.body)) {
+        if (res.status === 200 && (validator ? validator(res.body) : contentOk(res.body))) {
           state.host = host;
           state.checked = true;
           clearTimeout(timer);
-          return finish({ status: 200, body: res.body });
+          return finish({ status: 200, body: res.body, host });
         }
         await log("warn",
           `[91porn][fetch] url=${target.slice(0, 90)} status=${res.status} len=${(res.body || "").length} title=${titleSnippet(res.body)}`);
@@ -413,58 +426,79 @@ async function search(params, context) {
   }
 }
 
+async function resolveDirect(detailUrl) {
+  // 返回 {videoUrl, loginWall, host, html}；登录墙也试 ev（v1.0.1 行为，不短路）。
+  const res = await fetchRace(detailUrl, state.host, 8000, detailOk);
+  const html = res.body || "";
+  const host = res.host || state.host;
+  let videoUrl = extractVideoUrl(html);
+  const loginWall = ["最新视频仅限登录", "仅限登录用户", "登录后观看"]
+    .some((k) => html.includes(k));
+  if (!videoUrl) {
+    const candidates = [];
+    const evUrl = getEvUrl(html, detailUrl, host);
+    if (evUrl) candidates.push(evUrl);
+    const vidM = html.match(/VID=([a-zA-Z0-9_-]+)/);
+    if (vidM) {
+      const rebuilt = host.replace(/\/$/, "") + "/ev.php?VID=" + vidM[1];
+      if (!candidates.includes(rebuilt)) candidates.push(rebuilt);
+    }
+    for (const cand of candidates) {
+      try {
+        const evRes = await fetchRace(cand, host, 10000, detailOk);
+        const found = extractVideoUrl(evRes.body || "");
+        await log("info", `[91porn][ev] host=${evRes.host || "-"} status=${evRes.status} direct=${!!found}`);
+        if (found) { videoUrl = found; break; }
+      } catch (e) { continue; }
+    }
+  }
+  return { videoUrl, loginWall, host, html };
+}
+
 async function detail(params, context) {
   const p = params || {};
   let vodId = p.videoId || p.id || p.ids || "";
   if (Array.isArray(vodId)) vodId = vodId[0] || "";
   vodId = String(vodId).trim();
   if (!vodId) return { list: [] };
-  const detailUrl = vodId.startsWith("http") ? vodId : absHref(vodId);
+  let detailUrl = vodId.startsWith("http") ? vodId : absHref(vodId);
+  // 只留 viewkey：c= 令牌参数跨域名会 404/过期
+  const vkM = detailUrl.match(/viewkey=([a-zA-Z0-9]+)/);
+  if (vkM) detailUrl = hostOf(detailUrl) + "view_video.php?viewkey=" + vkM[1];
   try {
-    const res = await fetchRace(detailUrl, state.host);
-    const html = res.body || "";
-    let videoUrl = extractVideoUrl(html);
-
-    const loginWall = ["最新视频仅限登录", "仅限登录用户", "登录后观看", "请先登录"]
-      .some((k) => html.includes(k));
-    if (!videoUrl && !loginWall) {
-      const candidates = [];
-      const evUrl = getEvUrl(html, detailUrl, state.host);
-      if (evUrl) candidates.push(evUrl);
-      const vidM = html.match(/VID=([a-zA-Z0-9_-]+)/);
-      if (vidM) {
-        const rebuilt = state.host.replace(/\/$/, "") + "/ev.php?VID=" + vidM[1];
-        if (!candidates.includes(rebuilt)) candidates.push(rebuilt);
-      }
-      for (const cand of candidates) {
-        try {
-          const evRes = await fetchRace(cand, state.host, 10000);
-          const found = extractVideoUrl(evRes.body || "");
-          if (found) { videoUrl = found; break; }
-        } catch (e) { continue; }
-      }
-    }
-
-    let epName = "高清";
-    if (!videoUrl) {
-      videoUrl = detailUrl;
+    const { videoUrl, loginWall, host, html } = await resolveDirect(detailUrl);
+    const pageUrl = host + "view_video.php?viewkey=" + (vkM ? vkM[1] : "");
+    let epName, playId;
+    if (videoUrl) {
+      epName = "高清";
+      // play 时先按详情页重新取链（直链 st/e 令牌会过期），失败再用缓存直链
+      playId = pageUrl + "#direct=" + encodeURIComponent(videoUrl);
+    } else {
       epName = loginWall ? "网页（需登录）" : "网页";
+      playId = pageUrl;
     }
 
-    let title = "未知标题";
-    const tM = html.match(/<title>(.*?)<\/title>/is);
-    if (tM) title = cleanText(tM[1]).split("- 91porn")[0].trim() || "未知标题";
+    let title = "";
+    const h4M = html.match(/<h4[^>]*class=["'][^"']*login_register_header[^"']*["'][^>]*>(.*?)<\/h4>/is);
+    if (h4M && !cleanText(h4M[1]).includes("视频信息")) title = cleanText(h4M[1]);
+    if (!title) {
+      const tM = html.match(/<title>(.*?)<\/title>/is);
+      if (tM) title = cleanText(tM[1]).split("- 91porn")[0].trim();
+      if (title === "91porn") title = "";
+    }
+    if (!title) title = "未知标题";
 
     let pic = "";
     const pM = html.match(/<meta[^>]*property=["']og:image["'][^>]*content=["']([^"']+)["']/i)
       || html.match(/poster=["']([^"']+)["']/i);
-    if (pM) pic = absHref(pM[1]);
+    if (pM) pic = absHref(pM[1], host);
 
-    let duration = "未知";
+    let duration = loginWall && !videoUrl ? "需登录（30天内新视频）" : "未知";
     const dM = html.match(/\d{2}:\d{2}:\d{2}|\d{2}:\d{2}/);
-    if (dM) duration = dM[0];
+    if (dM && duration === "未知") duration = dM[0];
 
-    await log("info", `[91porn][detail] direct=${isVideoFormat(videoUrl)} url=${String(videoUrl || "").slice(0, 80)}`);
+    await log("info",
+      `[91porn][detail] host=${host} direct=${!!videoUrl} loginWall=${loginWall} directHost=${videoUrl ? hostOf(videoUrl) : "-"}`);
     return {
       list: [{
         vod_id: vodId,
@@ -472,7 +506,7 @@ async function detail(params, context) {
         vod_pic: pic,
         vod_remarks: duration,
         vod_content: title,
-        vod_play_sources: [{ name: "小七专线", episodes: [{ name: epName, playId: videoUrl }] }],
+        vod_play_sources: [{ name: "小七专线", episodes: [{ name: epName, playId }] }],
       }],
     };
   } catch (e) {
@@ -483,22 +517,42 @@ async function detail(params, context) {
 
 async function play(params, context) {
   const p = params || {};
-  const playId = String(p.playId || p.url || p.id || "").trim();
+  let playId = String(p.playId || p.url || p.id || "").trim();
   const flag = String(p.flag || p.source || "小七专线");
-  const base = state.host.replace(/\/$/, "");
-  const headers = { "User-Agent": UA, "Referer": base + "/", "Origin": base };
-  if (!playId) return { urls: [], flag, parse: 0, header: headers };
-  if (isVideoFormat(playId)) {
-    return { urls: [{ name: "高清", url: playId }], flag, parse: 0, header: headers };
+  if (!playId) return { urls: [], flag, parse: 0, header: {}, headers: {} };
+
+  let cachedDirect = "";
+  const hashM = playId.match(/#direct=(.+)$/);
+  if (hashM) {
+    try { cachedDirect = decodeURIComponent(hashM[1]); } catch (e) {}
+    playId = playId.slice(0, hashM.index);
   }
+
+  const pageHost = isVideoFormat(playId) ? state.host : hostOf(playId);
+  const base = pageHost.replace(/\/$/, "");
+  // 直链 CDN 必须带 Referer+UA，无 Referer 连接会被重置（VM 实测）
+  const headers = { "User-Agent": UA, "Referer": base + "/", "Origin": base };
+  const done = async (url, parse, step) => {
+    await log("info",
+      `[91porn][play] step=${step} parse=${parse} host=${hostOf(url)} referer=${base}/`);
+    return { urls: [{ name: parse ? "网页" : "高清", url }], flag, parse, header: headers, headers };
+  };
+
+  if (isVideoFormat(playId)) return done(playId, 0, "direct-id");
+
   try {
-    const res = await fetchRace(playId, base + "/");
-    const videoUrl = extractVideoUrl(res.body || "");
+    const { videoUrl, loginWall, host } = await resolveDirect(playId);
     if (videoUrl && isVideoFormat(videoUrl)) {
-      return { urls: [{ name: "高清", url: videoUrl }], flag, parse: 0, header: headers };
+      headers.Referer = host;
+      headers.Origin = host.replace(/\/$/, "");
+      return done(videoUrl, 0, "fresh");
     }
-  } catch (e) {}
-  return { urls: [{ name: "网页", url: playId }], flag, parse: 1, header: headers };
+    await log("warn", `[91porn][play] no-direct loginWall=${loginWall} host=${host}`);
+  } catch (e) {
+    await log("warn", "[91porn][play] resolve exc=" + ((e && e.name) || "Error"));
+  }
+  if (cachedDirect && isVideoFormat(cachedDirect)) return done(cachedDirect, 0, "cached");
+  return done(playId, 1, "webpage");
 }
 
 module.exports = { home, category, detail, search, play };
