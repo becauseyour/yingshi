@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 黄播聚合
-# @version 1.0.3
+# @version 1.0.4
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/黄播聚合.py
-# @description 国内成人直播聚合（卡哇伊/咪狐/花蝴蝶/蜜桃/77直播等），直连 FLV（wsSecret/wsTime）
+# @description 国内成人直播聚合（卡哇伊/咪狐/小七花蝶/蜜桃/77直播等），直连 FLV（wsSecret/wsTime）
 
 import json
 from urllib.parse import quote

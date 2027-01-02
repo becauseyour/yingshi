@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 欲火聚合直播
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/欲火聚合直播.py
-# @description 欲火/黄播类成人直播聚合（卡哇伊/咪狐/花蝴蝶等），FLV 直链
+# @description 欲火/黄播类成人直播聚合（卡哇伊/咪狐/小七花蝶等），FLV 直链
 
 import json
 import re
