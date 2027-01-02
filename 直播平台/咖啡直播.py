@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 咖啡直播
-# @version 1.2.0
+# @version 1.2.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/咖啡直播.py
 # @description 体育赛事直播+录像回放；直播仅展示在线房间；OmniBox vod_play_sources
 
@@ -255,6 +255,12 @@ async def _detail_recording(mid):
             )
     if not episodes:
         return {"list": []}
+    # 录像 CDN 上游 2027-01-02 实测全 404（官网同坏），直链透传保留，上游恢复自动可用
+    try:
+        _host = episodes[0]["playId"].split("/")[2]
+    except Exception:
+        _host = "?"
+    await OmniBox.log("info", "[kafei] rec match=%s host=%s lines=%d" % (mid, _host, len(episodes)))
     vod = {
         "vod_id": "rec_%s" % mid,
         "vod_name": title,

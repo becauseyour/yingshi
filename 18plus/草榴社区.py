@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 草榴社区
-# @version 1.0.5
+# @version 1.0.6
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/草榴社区.py
 # @description 草榴社区（国产传媒/剧情/黑料等），支持视频与图文，直连 m3u8 优先
 
@@ -175,30 +175,42 @@ def _parse_list(text, is_article=False):
 def extract_play_url(text):
     if not text:
         return ""
+    import base64
     for var_name in ["player_aaaa", "player", "mac_player", "player_data", "cms_player"]:
-        m = re.search(rf"var\s+{var_name}\s*=\s*(\{{.*?\}})\s*</script>", text, re.S)
-        if m:
-            try:
-                player = json.loads(m.group(1))
-                raw = player.get("url", "")
-                if raw and isinstance(raw, str):
-                    decoded = raw.strip()
-                    if re.match(r"^[A-Za-z0-9+/=]{20,}$", decoded):
-                        try:
-                            import base64
-                            decoded = base64.b64decode(decoded).decode("utf-8")
-                        except Exception:
-                            pass
-                    if "%" in decoded:
-                        try:
-                            decoded = unquote(decoded)
-                        except Exception:
-                            pass
-                    if decoded.startswith("http"):
-                        return decoded
-            except Exception:
-                continue
-    m = re.search(r'["\'](https?://[^\s"<>]+?\.(?:m3u8|mp4|ts|flv))["\']', text)
+        m = re.search(r"var\s+" + var_name + r"\s*=\s*", text)
+        if not m:
+            continue
+        try:
+            player, _ = json.JSONDecoder().raw_decode(text[m.end():])
+        except Exception:
+            continue
+        if not isinstance(player, dict):
+            continue
+        raw = str(player.get("url") or "").strip()
+        if not raw:
+            continue
+        enc = str(player.get("encrypt") or "")
+        decoded = raw
+        try:
+            if enc == "2":
+                decoded = unquote(base64.b64decode(raw).decode("utf-8", "ignore"))
+            elif enc == "1":
+                decoded = unquote(raw)
+            elif re.match(r"^[A-Za-z0-9+/=]{20,}$", raw):
+                cand = base64.b64decode(raw).decode("utf-8", "ignore")
+                if cand.startswith("http"):
+                    decoded = unquote(cand)
+            elif "%" in raw:
+                decoded = unquote(raw)
+        except Exception:
+            pass
+        decoded = decoded.replace("\\/", "/")
+        if decoded.startswith("http"):
+            return decoded
+    m = re.search(r'<(?:video|source)[^>]+src=["\'](https?://[^"\'<>]+)["\']', text, re.I)
+    if m:
+        return html.unescape(m.group(1))
+    m = re.search(r'["\'](https?://[^\s"<>]+?\.(?:m3u8|mp4|flv)(?:\?[^"\'<>]*)?)["\']', text)
     if m:
         return m.group(1)
     return ""
@@ -265,12 +277,29 @@ async def detail(params, context):
     if m:
         pic = m.group(1)
     play = extract_play_url(text)
-    eps = [{"name": "播放", "playId": play or url}]
-    return {"list": [{"vod_id": vid, "vod_name": title or vid, "vod_pic": pic, "vod_play_sources": [{"name": "草榴", "episodes": eps}]}]}
+    if play:
+        sources = [{"name": "小七专线", "episodes": [{"name": "播放", "playId": play}]}]
+    else:
+        # MacCMS 播放页在 /vodplay/{id}-{sid}-{nid}.html，详情页只有播放按钮
+        links = []
+        for lm in re.finditer(r'href="(/vodplay/%s-(\d+)-(\d+)\.html)"' % re.escape(vid), text or ""):
+            if lm.group(1) not in links:
+                links.append(lm.group(1))
+        if links:
+            by_sid = {}
+            for lk in links:
+                sid = lk.split("-")[1]
+                by_sid.setdefault(sid, []).append({"name": "第%s集" % lk.rsplit("-", 1)[1].replace(".html", ""), "playId": HOST + lk})
+            sources = [{"name": "小七专线%s" % ("" if len(by_sid) == 1 else sid), "episodes": eps}
+                       for sid, eps in sorted(by_sid.items())]
+        else:
+            # 详情页没解析到播放按钮时按 MacCMS 惯例构造首集播放页
+            sources = [{"name": "小七专线", "episodes": [{"name": "播放", "playId": "%s/vodplay/%s-1-1.html" % (HOST, vid)}]}]
+    return {"list": [{"vod_id": vid, "vod_name": title or vid, "vod_pic": pic, "vod_play_sources": sources}]}
 
 async def play(params, context):
     p = params or {}
-    play_id = str(p.get("playId") or "").strip()
+    play_id = str(p.get("playId") or p.get("url") or p.get("id") or "").strip()
     headers = {"User-Agent": UA, "Referer": HOST + "/"}
     if not play_id:
         return {"urls": [], "parse": 0, "header": headers}
@@ -280,7 +309,9 @@ async def play(params, context):
     text = await _get(url)
     real = extract_play_url(text)
     if real:
+        await OmniBox.log("info", "[caoliu] play direct host=%s" % re.sub(r"^https?://([^/]+).*$", r"\1", real))
         return {"urls": [{"name": "播放", "url": real}], "parse": 0, "header": headers}
+    await OmniBox.log("warn", "[caoliu] play no-direct parse=1 len=%d url=%s" % (len(text or ""), url))
     return {"urls": [{"name": "播放", "url": url}], "parse": 1, "header": headers}
 
 async def search(params, context):
