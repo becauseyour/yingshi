@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
 # @version 1.0.4
-# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
+# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 新视频登录墙识别（游客仅 30 天前视频出直链）
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
 import asyncio
 import base64
@@ -14,7 +14,6 @@ import zlib
 
 from spider_runner import OmniBox, run
 
-_TITLE_BLOCKLIST = ("萝莉", "幼女", "幼齒", "幼齿", "小学生", "初中生", "中学生", "儿童", "孩童", "正太")
 _AD_TITLE_KEYWORDS = ("广告", "sponsor", "推广", "赞助")
 
 HOSTS = [
