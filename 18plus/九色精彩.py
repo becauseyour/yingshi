@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 九色精彩
-# @version 2.0.0
+# @version 2.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/九色精彩.py
 # @description 九色/jiuse 站源（OmniBox 适配版 v2）：新站结构，HTML 直出 + mp4 直链
 
@@ -355,13 +355,14 @@ async def play(params, context):
             "User-Agent": UA,
             "Referer": _host.rstrip("/") + "/",
         }
-        parse = 0 if url and any(x in url.lower() for x in (".m3u8", ".mp4")) else 1
-        return {
-            "urls": [{"name": "播放", "url": url}] if url else [],
-            "flag": flag,
-            "header": headers,
-            "parse": parse,
-        }
+        if url and any(x in url.lower() for x in (".m3u8", ".mp4")):
+            return {"urls": [{"name": "播放", "url": url}], "flag": flag,
+                    "header": headers, "parse": 0}
+        # 详情页被 CF 403 时直链取不到，透传网页让客户端解析，别返回空
+        page = raw if raw.startswith("http") else _host.rstrip("/") + "/" + raw.lstrip("/")
+        await OmniBox.log("warn", "[jiuse] play 直链为空，网页兜底 %s" % page[:100])
+        return {"urls": [{"name": "播放", "url": page}], "flag": flag,
+                "header": headers, "parse": 1}
     except Exception as e:
         await OmniBox.log("error", f"[play] 失败: {e}")
         return {

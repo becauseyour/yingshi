@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 每日大赛
-# @version 1.1.0
+# @version 1.1.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/每日大赛.py
 # @description 每日大赛站源（OmniBox 适配版 v1.1）：修复可用域名、分类/列表/详情解析；已去掉 localProxy
 
@@ -14,6 +14,7 @@
 4. dplayer data-config 支持单引号 JSON
 """
 
+import hashlib
 import json
 import re
 from urllib.parse import quote, urljoin
@@ -65,22 +66,37 @@ def _abs_url(url, host=None):
     return host.rstrip("/") + "/" + url
 
 
-async def _http_get(url, timeout=15):
+_pow_cookie = ""
+
+
+async def _http_get(url, timeout=15, _retry=True):
+    global _pow_cookie
+    headers = dict(_headers or {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9",
+    })
+    if _pow_cookie:
+        headers["Cookie"] = _pow_cookie
     res = await OmniBox.request(
-        url,
-        {
-            "method": "GET",
-            "headers": _headers or {
-                "User-Agent": UA,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-CN,zh;q=0.9",
-            },
-            "timeout": timeout,
-        },
+        url, {"method": "GET", "headers": headers, "timeout": timeout}
     )
     status = res.get("statusCode") or 0
     body = res.get("body") or ""
     final_url = res.get("url") or url
+    # 详情/搜索页有 sha256 PoW 挑战（403 + mdchn 脚本）：解出 mdv cookie 后重请求
+    if _retry and status == 403 and "mdchn" in body:
+        cm = re.search(r'var c="([0-9a-f]+)"', body)
+        tm = re.search(r'document\.cookie="([^"]+)"\+n', body)
+        if cm and tm:
+            chal, n = cm.group(1), 0
+            while n < 5000000 and not hashlib.sha256(
+                ("%s:%d" % (chal, n)).encode()
+            ).hexdigest().startswith("000"):
+                n += 1
+            _pow_cookie = tm.group(1) + str(n)
+            await OmniBox.log("info", "[mrds] PoW solved n=%d" % n)
+            return await _http_get(url, timeout=timeout, _retry=False)
     return status, body, final_url
 
 
@@ -134,6 +150,8 @@ def _parse_categories(html):
         html or "",
     ):
         name = name.strip()
+        if name == "校园学生":
+            name = "校园主题"
         if not name or href in seen:
             continue
         seen.add(href)

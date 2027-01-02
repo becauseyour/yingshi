@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 夜社
-# @version 1.0.8
+# @version 1.0.9
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/夜社.py
 # @description 夜社（OmniBox）
 
@@ -180,10 +180,11 @@ async def play(params, context):
         path = pid if pid.startswith("/") else "/" + pid
         _, body = await _req(dom + path)
         html = _decode(body)
-        m = re.search(r"player_aaaa\s*=\s*(\{[^}]+\})", html or "")
+        m = re.search(r"player_aaaa\s*=\s*", html or "")
         if m:
             try:
-                cfg = json.loads(m.group(1))
+                # player_aaaa 含嵌套 vod_data，[^}]+ 会截断，用 raw_decode 取完整 JSON
+                cfg, _ = json.JSONDecoder().raw_decode(html[m.end():])
                 url = cfg.get("url", "")
                 enc = str(cfg.get("encrypt", "0"))
                 if enc == "1":

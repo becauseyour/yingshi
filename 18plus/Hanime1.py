@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name Hanime1
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/Hanime1.py
 # @description Hanime1 里番源（OmniBox）：多镜像自愈、分类筛选、原画直链、相关推荐
 
@@ -13,6 +13,7 @@ Hanime1 — OmniBox 适配版
 """
 
 import re
+import time
 import html as html_lib
 from urllib.parse import quote, urlparse
 
@@ -33,6 +34,7 @@ UA = (
 
 _site_url = MIRROR_POOL[0]
 _site_ready = False
+_last_refresh_fail = 0.0  # 全镜像被拦时负缓存，避免每个 handler 串行重探 5 个域名
 
 CLASSES = [
     {"type_name": "里番", "type_id": "裏番"},
@@ -100,11 +102,14 @@ async def _check_host(base):
 
 
 async def _refresh_site():
-    global _site_url, _site_ready
+    global _site_url, _site_ready, _last_refresh_fail
+    if _last_refresh_fail and time.time() - _last_refresh_fail < 90:
+        return False
     for host in MIRROR_POOL:
         if await _check_host(host):
             _site_url = host.rstrip("/")
             _site_ready = True
+            _last_refresh_fail = 0.0
             try:
                 await OmniBox.setCache("hanime1_site", _site_url)
             except Exception:
@@ -114,7 +119,8 @@ async def _refresh_site():
     # 全挂也保留默认，避免空
     _site_url = MIRROR_POOL[0]
     _site_ready = False
-    await OmniBox.log("warn", "[host] 镜像均异常，暂用 %s" % _site_url)
+    _last_refresh_fail = time.time()
+    await OmniBox.log("warn", "[hanime] 镜像均异常（CF403?），暂用 %s，90s 内不重探" % _site_url)
     return False
 
 

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 成人B站
-# @version 1.0.4
+# @version 1.0.5
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E6%88%90%E4%BA%BAB%E7%AB%99.py
 # @description 成人B站（MacCMS API，OmniBox）
 
@@ -24,7 +24,7 @@ CLASSES = [
     {"type_id": "35", "type_name": "制服诱惑"},
     {"type_id": "8", "type_name": "乱伦毁三观"},
     {"type_id": "9", "type_name": "主播女网红"},
-    {"type_id": "21", "type_name": "淫乱学生妹"},
+    {"type_id": "21", "type_name": "清纯制服"},  # 2027-01-02 巡检：含糊名改中性名保留
     {"type_id": "3", "type_name": "欧美精品"},
     {"type_id": "13", "type_name": "高清无码"},
     {"type_id": "14", "type_name": "中文字幕"},

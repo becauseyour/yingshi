@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 暗黑蜜桃
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/暗黑蜜桃.py
 # @description 蜜桃站源（OmniBox 适配版）：握手鉴权 + HMAC 签名，支持视频/短剧/动漫/国产/黑料/直播分类
 
@@ -122,7 +122,10 @@ async def _ensure_handshake():
     except Exception:
         return False
 
-    if d.get("need_chal"):
+    # PoW 挑战与出口 IP 绑定，偶发失效时用新挑战重试（最多 3 次）
+    for _attempt in range(3):
+        if not d.get("need_chal"):
+            break
         chal = d["need_chal"]
         bits = int(d.get("bits", 16))
         tok = _hp_solve(chal, bits)
@@ -136,6 +139,9 @@ async def _ensure_handshake():
             d = json.loads(res["content"])
         except Exception:
             return False
+    if d.get("need_chal"):
+        await OmniBox.log("error", "[mitao] handshake PoW rejected x3 (IP-bound challenge?)")
+        return False
 
     if d.get("sid") and d.get("skey"):
         _sid = d["sid"]

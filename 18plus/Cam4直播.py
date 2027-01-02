@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name Cam4直播
-# @version 1.1.0
+# @version 1.1.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/Cam4直播.py
 # @description Cam4 成人直播（仅在线）；OmniBox vod_play_sources
 
@@ -138,6 +138,17 @@ async def search(params, context):
     try:
         users = await _fetch_directory(page, "all", keyword=key)
         videos = [c for c in (_card(u) for u in users) if c]
+        if not videos and page <= 1:
+            # showTag 只匹配标签；按用户名搜时扫前 3 页在线列表过滤
+            low = key.lower()
+            for pg in (1, 2, 3):
+                for u in await _fetch_directory(pg, "all"):
+                    if low in str(u.get("username") or "").lower():
+                        c = _card(u)
+                        if c:
+                            videos.append(c)
+                if videos:
+                    break
         return {"list": videos, "page": page, "pagecount": page}
     except Exception as e:
         await OmniBox.log("error", "[search] %s" % e)

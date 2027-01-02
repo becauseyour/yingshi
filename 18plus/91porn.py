@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
-# @version 1.0.0
+# @version 1.0.1
 # @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
 import base64
@@ -17,8 +17,8 @@ _TITLE_BLOCKLIST = ("萝莉", "幼女", "幼齒", "幼齿", "小学生", "初中
 _AD_TITLE_KEYWORDS = ("广告", "sponsor", "推广", "赞助")
 
 HOSTS = [
-    "https://716.sol148.com/",
     "https://sp2026.com/",
+    "https://716.sol148.com/",
     "https://a.26702.app/",
     "https://91porn.com/",
     "https://a.91kp.net/",
@@ -112,7 +112,8 @@ def _content_ok(text):
     for good in ("view_video.php", "viewkey=", "strencode2", "strencode(", "player_one", "是真的"):
         if good in t:
             return True
-    return len(t) > 3000
+    # 不能只看长度：ev.php 垃圾页 3.3k 也 >3000，会把主机切到坏域名连带搜索全空
+    return False
 
 
 async def _request_once(url, referer="", timeout=12):
@@ -239,7 +240,16 @@ def _parse_video_items(html_text, host=None):
                 if t_m:
                     title = _clean_text(t_m.group(1))
             if not title:
-                continue
+                # 2027-01-02 改版：分类页标题在 <div><bdi>标题</bdi></div>，无 video-title/alt
+                t_m = re.search(r"<bdi[^>]*>(.*?)</bdi>", inner, re.I | re.S)
+                if t_m:
+                    title = _clean_text(t_m.group(1))
+            if title:
+                # 字体混淆的私用区字符不可读，去掉后为空则用占位名
+                readable = re.sub(r"[\ue000-\uf8ff]", "", title).strip()
+                title = readable if len(readable) >= 2 else ""
+            if not title:
+                title = "视频 %s" % v_id[:12]
             if any(kw in title.lower() for kw in _AD_TITLE_KEYWORDS):
                 continue
             if any(kw in title for kw in _TITLE_BLOCKLIST):

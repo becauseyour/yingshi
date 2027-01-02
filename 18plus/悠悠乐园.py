@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 悠悠乐园
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/悠悠乐园.py
 # @description 悠悠乐园站源（OmniBox 适配版）：多域名、player_aaaa 解析、列表正则
 
@@ -234,7 +234,15 @@ def _parse_list_html(html_text):
 async def home(params, context):
     try:
         await OmniBox.log("info", f"[home] from={(context or {}).get('from', 'web')}")
-        return {"class": CLASS_LIST, "list": [], "filters": FILTERS}
+        # 首页原为空列表，用首个分类第一页填充
+        items = []
+        try:
+            html = await _fetch("%s/t/%s/page/1/" % (SITE_URL, CLASS_LIST[0]["type_id"]),
+                                referer=SITE_URL + "/")
+            items = _parse_list_html(html)[:30]
+        except Exception:
+            pass
+        return {"class": CLASS_LIST, "list": items, "filters": FILTERS}
     except Exception as e:
         await OmniBox.log("error", f"[home] 失败: {e}")
         return {"class": CLASS_LIST, "list": [], "filters": {}}
@@ -258,7 +266,7 @@ async def category(params, context):
             else:
                 req_url = "%s/t/%s/page/%d/" % (PLAY_URL2, tid, page)
             html = await _fetch(req_url, referer=PLAY_URL2 + "/")
-        vod_list = _parse_list_html(html)
+        vod_list = _parse_list_html(html)[:40]
         return {
             "list": vod_list,
             "page": page,
@@ -351,7 +359,7 @@ async def search(params, context):
         if not html or len(html) < 500:
             search_url = "%s/s/%s/page/%d/" % (PLAY_URL2, quote(wd), page)
             html = await _fetch(search_url, referer=PLAY_URL2 + "/")
-        vod_list = _parse_list_html(html)
+        vod_list = _parse_list_html(html)[:40]
         return {
             "list": vod_list,
             "page": page,

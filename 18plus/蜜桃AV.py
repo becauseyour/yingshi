@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 蜜桃AV
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E8%9C%9C%E6%A1%83AV.py
 # @description 蜜桃AV（OmniBox）
 
 """
-蜜桃AV v1.0.0
+蜜桃AV v1.0.1
 主站: https://20260807bb-bnm.mitaoava02.top
 """
 
@@ -165,6 +165,9 @@ def _extract_urls(html):
                 add("主线路", unquote(u))
         except Exception:
             pass
+    # player_aaaa JSON: url 为 https:\/\/ 转义形式且结尾无分号
+    for m in re.finditer(r'"url"\s*:\s*"((?:https?:)?\\/\\/[^"]+?\.(?:m3u8|mp4)[^"]*)"', html):
+        add("主线路", m.group(1).replace("\\/", "/"))
     m = re.search(r'var\s+now\s*=\s*["\']([^"\']+)["\']', html)
     if m:
         add("直连", m.group(1))
@@ -174,7 +177,13 @@ def _extract_urls(html):
 
 
 async def home(params, context):
-    return {"class": CLASSES, "list": [], "filters": {}}
+    videos = []
+    try:
+        html = await _get("/index.php/vod/type/id/guochanremen.html")
+        videos = _parse_list(html)[:24]
+    except Exception as e:
+        await OmniBox.log("warn", "[home] %s" % e)
+    return {"class": CLASSES, "list": videos, "filters": {}}
 
 
 async def category(params, context):

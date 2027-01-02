@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 百年直播18
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/百年直播18.py
 # @description 百年直播18（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 # -*- coding: utf-8 -*-
@@ -295,9 +295,8 @@ class Spider:
         self.net = _OmniNet()
         self.siteName = "百年直播"
         self.siteUrl = "http://api.vipmisss.com:81/xcdsw"
-        self.tgGroup = "https://t.me/tvshare23"
         self.brandName = "小七影视"
-        self.brandActor = "小七 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.cacheKeyPlatforms = "lytvs_bainian_platforms_py_v1"
         self._ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -684,7 +683,7 @@ class Spider:
                     "vod_name": r["title"],
                     "vod_pic": self._poster_url(r["poster"]),
                     "vod_remarks": _format_remarks(
-                        self.brandName,
+                self.brandName,
                         "正在直播"
                     ),
                     "style": {
@@ -738,7 +737,7 @@ class Spider:
                         "vod_name": ch["name"],
                         "vod_pic": self._poster_url(pic),
                         "vod_remarks": _format_remarks(
-                            self.brandName,
+                    self.brandName,
                             "自动切台"
                         ),
                         "style": {
@@ -776,7 +775,7 @@ class Spider:
                     "vod_name": rm["title"],
                     "vod_pic": self._poster_url(rm["poster"]),
                     "vod_remarks": _format_remarks(
-                        self.brandName,
+                self.brandName,
                         "直播中"
                     ),
                     "style": {
@@ -834,7 +833,7 @@ class Spider:
                             "vod_name": r["title"],
                             "vod_pic": self._poster_url(r["poster"]),
                             "vod_remarks": _format_remarks(
-                                self.brandName,
+                        self.brandName,
                                 pt["name"]
                             ),
                             "style": {
@@ -856,7 +855,7 @@ class Spider:
 
     def _build_content(self, title, platform_id, related_titles):
         brand_lines = [
-            "小七影视官方交流群：@tvshare23",
+            "小七影视",
             "当前主站：" + self.siteUrl,
             "━" * 28,
             "━" * 7
@@ -979,7 +978,7 @@ class Spider:
             "vod_actor": self.brandActor,
             "vod_director": self.brandDirector,
             "vod_remarks": _format_remarks(
-                self.brandName,
+        self.brandName,
                 "直播中"
             ),
             "vod_content": content,

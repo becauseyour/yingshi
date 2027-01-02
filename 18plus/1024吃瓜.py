@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 1024吃瓜
-# @version 1.0.4
+# @version 1.0.5
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/1024吃瓜.py
 # @description 1024吃瓜（OmniBox）：地址发布页解析线路域名 + PoW 验证 + HTML 卡片解析 + DPlayer m3u8 直链
 
@@ -241,9 +241,13 @@ async def search(params, context):
         page = 1
     if not key:
         return {"list": [], "page": page, "pagecount": 1, "total": 0}
-    path = ("/search/%s/%d/" % (quote(key), page)) if page > 1 else ("/search/%s/" % quote(key))
+    # /search/ 路由被 WAF 403，WP 原生 ?s= 可用（2027-01-02 巡检实测）
+    path = ("/?s=%s&paged=%d" % (quote(key), page)) if page > 1 else ("/?s=%s" % quote(key))
     html = await _get(path)
     items = _parse_cards(html)
+    if not items:
+        path = ("/search/%s/%d/" % (quote(key), page)) if page > 1 else ("/search/%s/" % quote(key))
+        items = _parse_cards(await _get(path))
     return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= PAGE_SIZE else 0), "total": len(items)}
 
 

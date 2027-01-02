@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 清纯人妻
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/清纯人妻.py
 # @description 清纯人妻 AV 站点（女优/中字/熟女/制服等），直连 m3u8
 
@@ -28,7 +28,6 @@ CLASSES = [
     {"type_name": "熟女人妻", "type_id": "shu-nv-ren-qi"},
     {"type_name": "制服诱惑", "type_id": "zhi-fu-you-huo"},
     {"type_name": "多人群交", "type_id": "duo-ren-qun-jiao"},
-    {"type_name": "萝莉少女", "type_id": "luo-li-shao-nv"},
     {"type_name": "强奸乱伦", "type_id": "qiang-jian-luan-lun"},
     {"type_name": "网红头条", "type_id": "wang-hong-tou-tiao"},
     {"type_name": "SM调教", "type_id": "SM-tiao-jiao"},
@@ -186,7 +185,7 @@ async def play(params, context):
 
 
 async def search(params, context):
-    key = str((params or {}).get("wd") or (params or {}).get("key") or "").strip()
+    key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
     page = 1
     try:
         page = max(1, int((params or {}).get("page") or 1))

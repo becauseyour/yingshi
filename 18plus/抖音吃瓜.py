@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 抖音吃瓜
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/抖音吃瓜.py
 # @description 抖音吃瓜（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -16,7 +16,7 @@ from spider_runner import OmniBox, run
 DEFAULT_HOST = ("http"+"s://dychigua.com")
 DEFAULT_PIC_CDN = ('ht'+'tps://pic.gyezbp.cn')
 UA = ('Mozilla/'+'5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36')
-BRAND_ACTOR = "🦋 TG群: @tvshare23"
+BRAND_ACTOR = "小七影视"
 BRAND_DIRECTOR = "小七影视"
 BRAND = "小七影视"
 PLAY_FROM = "小七专线"
@@ -33,7 +33,7 @@ CATEGORIES = [
     ("hwcg", "主题大赛"),
     ("hjll", "热搜吃瓜"),
     ("whmx", "网红黑料"),
-    ("xsxy", "校园学生"),
+    ("xsxy", "校园主题"),
     ("fcmg", "每日大赛"),
     ("snsn", "声控ASMR"),
     ("tqzj", "网黄合集"),
@@ -725,7 +725,7 @@ class Spider:
 
     def _brand_block(self):
         lines = [
-            "小七影视官方交流群：@tvshare23",
+            "小七影视",
             "当前主站：" + self.host,
             "".join("━" for _ in range(28)),
             "".join("━" for _ in range(7)),

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 有料视频
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/有料视频.py
 # @description 有料视频（OmniBox）游客态 + AES解密
 
@@ -289,8 +289,9 @@ async def search(params,context):
             return {"list":[],"page":1,"pagecount":0,"total":0}
         data=await _call("/video/search_list",{"keyword":key,"page":page})
         items=[]
-        if isinstance(data,dict):
-            for x in data.get("list") or []:
+        rows=data if isinstance(data,list) else (data.get("list") or [] if isinstance(data,dict) else [])
+        if True:
+            for x in rows:
                 v=_vod(x)
                 if v:
                     items.append(v)

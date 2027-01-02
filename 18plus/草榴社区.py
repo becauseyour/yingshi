@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 草榴社区
-# @version 1.0.4
+# @version 1.0.5
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/草榴社区.py
 # @description 草榴社区（国产传媒/剧情/黑料等），支持视频与图文，直连 m3u8 优先
 
@@ -42,7 +42,7 @@ CLASSES = [
     {"type_id": "10", "type_name": "黑料网曝"},
     {"type_id": "11", "type_name": "会所技师"},
     {"type_id": "12", "type_name": "制服诱惑"},
-    {"type_id": "20", "type_name": "淫乱学生妹"},
+    {"type_id": "20", "type_name": "校园风情"},
     {"type_id": "5", "type_name": "激情图区"},
     {"type_id": "38", "type_name": "情色小说"},
 ]
@@ -51,6 +51,9 @@ ARTICLE_IDS = {
     "5", "38", "25", "26", "27", "28", "29", "30", "31", "32",
     "33", "34", "35", "36", "37", "39", "40", "41",
 }
+
+_validator_cookie = ""
+
 
 async def _get(url, timeout=18):
     global HOST
@@ -64,6 +67,8 @@ async def _get(url, timeout=18):
             full = path if path.startswith("http") else base.rstrip("/") + ("" if path.startswith("/") else "/") + path
             headers = dict(HEADERS)
             headers["Referer"] = (base or HOST) + "/"
+            if _validator_cookie:
+                headers["Cookie"] = _validator_cookie
             res = await OmniBox.request(
                 full, {"method": "GET", "headers": headers, "timeout": timeout}
             )
@@ -72,6 +77,21 @@ async def _get(url, timeout=18):
                 body = body.decode("utf-8", errors="ignore")
             body = str(body or "")
             status = int((res.get("statusCode") if isinstance(res, dict) else 0) or 0)
+            # JS validator 挑战页：页面直接给出 cookie，带上同 IP 重请求即可过盾
+            vm = re.search(r'document\.cookie\s*=\s*"([^";]+)', body)
+            if vm and "ge_js_validator" in vm.group(1):
+                globals()["_validator_cookie"] = vm.group(1)
+                headers["Cookie"] = _validator_cookie
+                res = await OmniBox.request(
+                    full, {"method": "GET", "headers": headers, "timeout": timeout}
+                )
+                body = res.get("body") if isinstance(res, dict) else ""
+                if isinstance(body, bytes):
+                    body = body.decode("utf-8", errors="ignore")
+                body = str(body or "")
+                status = int((res.get("statusCode") if isinstance(res, dict) else 0) or 0)
+                if "ge_js_validator" in body and len(body) < 1000:
+                    await OmniBox.log("error", "[caoliu] validator still challenged @ %s" % full)
             if status and status >= 400:
                 continue
             if "voddetail" in body or "preview-item" in body or "artdetail" in body or len(body) > 3000:

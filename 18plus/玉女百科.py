@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 玉女百科
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/玉女百科.py
 # @description 玉女百科站源（OmniBox 适配版）：HTML 直出 CMS
 
 """
-站点: https://cqglgo.ynbk6.mom
+站点: https://tsqq.ynbk6.lol
 原 T3 接口已统一为 OmniBox handler (params, context)
 """
 
@@ -14,26 +14,28 @@ from urllib.parse import quote
 
 from spider_runner import OmniBox, run
 
-SITE_URL = "https://cqglgo.ynbk6.mom"
+SITE_URL = "https://tsqq.ynbk6.lol"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 CLASSES = [
-    {"type_id": "21", "type_name": "女神学生"},
-    {"type_id": "22", "type_name": "美女直播"},
-    {"type_id": "23", "type_name": "人妻系列"},
-    {"type_id": "24", "type_name": "强奸乱伦"},
-    {"type_id": "25", "type_name": "自拍偷拍"},
-    {"type_id": "26", "type_name": "制服诱惑"},
-    {"type_id": "27", "type_name": "巨乳系列"},
-    {"type_id": "28", "type_name": "自慰系列"},
-    {"type_id": "29", "type_name": "国产视频"},
-    {"type_id": "30", "type_name": "无码视频"},
-    {"type_id": "31", "type_name": "有码视频"},
-    {"type_id": "32", "type_name": "中文字幕"},
-    {"type_id": "33", "type_name": "日韩精品"},
-    {"type_id": "34", "type_name": "欧美精品"},
-    {"type_id": "35", "type_name": "动漫精品"},
-    {"type_id": "36", "type_name": "三级伦理"},
+    {"type_id": "20", "type_name": "国产实拍"},
+    {"type_id": "21", "type_name": "传媒剧情"},
+    {"type_id": "22", "type_name": "吃瓜黑料"},
+    {"type_id": "23", "type_name": "约炮实拍"},
+    {"type_id": "24", "type_name": "网红大秀"},
+    {"type_id": "25", "type_name": "高清中字"},
+    {"type_id": "26", "type_name": "无码流出"},
+    {"type_id": "27", "type_name": "精选有码"},
+    {"type_id": "28", "type_name": "制服诱惑"},
+    {"type_id": "29", "type_name": "气质人妻"},
+    {"type_id": "30", "type_name": "童颜巨乳"},
+    {"type_id": "31", "type_name": "乱伦专区"},
+    {"type_id": "32", "type_name": "群交口爆"},
+    {"type_id": "33", "type_name": "重口调教"},
+    {"type_id": "34", "type_name": "欧美性爱"},
+    {"type_id": "35", "type_name": "里番动漫"},
+    {"type_id": "36", "type_name": "港台三级"},
+    {"type_id": "37", "type_name": "AI短剧"},
 ]
 
 
@@ -55,25 +57,55 @@ def _is_minor(text):
 
 
 async def _fetch(url):
-    res = await OmniBox.request(
-        url,
-        {
-            "method": "GET",
-            "headers": {
-                "User-Agent": UA,
-                "Referer": SITE_URL + "/",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-            },
-            "timeout": 15,
-        },
-    )
+    # 子路径有 _vpass cookie 挑战（429），带 cookie + _v 参数即过
+    headers = {
+        "User-Agent": UA,
+        "Referer": SITE_URL + "/",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        "Cookie": "_vpass=1",
+    }
+    res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 15})
+    if (res.get("statusCode") or 0) == 429:
+        sep = "&" if "?" in url else "?"
+        res = await OmniBox.request(
+            url + sep + "_v=abc123", {"method": "GET", "headers": headers, "timeout": 15}
+        )
     if (res.get("statusCode") or 0) != 200:
+        await OmniBox.log("error", "[ynbk] fetch %s -> %s" % (url, res.get("statusCode")))
         return ""
     return res.get("body") or ""
 
 
 def _parse_list(html):
+    # 新模板 videoBox: <a class="videoBox" href="/<id>.html">...data-src=封面...<h4 class="title ...">标题</h4>
+    results, seen = [], set()
+    for m in re.finditer(
+        r'<a class="videoBox" href="/(\d+)\.html">(.*?)</a>', html or "", re.S
+    ):
+        vid, inner = m.group(1), m.group(2)
+        tm = re.search(r'<h4[^>]*class="title[^"]*"[^>]*>([^<]+)</h4>', inner)
+        title = tm.group(1).strip() if tm else ""
+        if vid in seen or not title or _is_minor(title):
+            continue
+        seen.add(vid)
+        pm = re.search(r'data-src="([^"]+)"', inner)
+        dm = re.search(r'class="videoBox-time"[^>]*>([^<]*)</div>', inner)
+        results.append({
+            "vod_id": vid, "vod_name": title,
+            "vod_pic": pm.group(1) if pm else "",
+            "vod_remarks": dm.group(1).strip() if dm else "",
+        })
+    if len(results) >= 10:
+        return results
+    # 通用 title 属性解析（banner 等）
+    for vid, title in re.findall(r'<a[^>]*href="/(\d+)\.html"[^>]*title="([^"]+)"', html or ""):
+        if vid in seen or not title.strip() or _is_minor(title):
+            continue
+        seen.add(vid)
+        results.append({"vod_id": vid, "vod_name": title.strip(), "vod_pic": "", "vod_remarks": ""})
+    if results:
+        return results
     results = []
     pattern = re.compile(
         r'<a[^>]*class="videoBox"[^>]*href="/(\d+)\.html"[^>]*>(.*?)</a>\s*<div[^>]*class="videoBox-actor"[^>]*>(.*?)</div>',
@@ -128,7 +160,7 @@ async def home(params, context):
 
 async def category(params, context):
     try:
-        tid = str((params or {}).get("categoryId") or "21")
+        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or "20")
         page = _to_int((params or {}).get("page"), 1) or 1
         await OmniBox.log("info", f"[category] categoryId={tid}, page={page}")
         if page <= 1:
@@ -174,9 +206,11 @@ async def detail(params, context):
         if cm:
             type_name = cm.group(1).strip()
         m3u8 = ""
-        mm = re.search(r"const\s+rawUrl\s*=\s*'([^']+)'", html or "")
+        mm = re.search(r'id="__v3_u"[^>]*>([^<]+)</textarea>', html or "")
+        if not mm:
+            mm = re.search(r"const\s+rawUrl\s*=\s*'([^']+)'", html or "")
         if mm:
-            m3u8 = mm.group(1)
+            m3u8 = mm.group(1).strip()
         desc = ""
         dm = re.search(r'property="og:description"\s+content="([^"]+)"', html or "")
         if dm:
@@ -229,9 +263,11 @@ async def play(params, context):
         url = play_id
         if not url.startswith("http"):
             html = await _fetch(f"{SITE_URL}/{url}.html")
-            mm = re.search(r"const\s+rawUrl\s*=\s*'([^']+)'", html or "")
+            mm = re.search(r'id="__v3_u"[^>]*>([^<]+)</textarea>', html or "")
+            if not mm:
+                mm = re.search(r"const\s+rawUrl\s*=\s*'([^']+)'", html or "")
             if mm:
-                url = mm.group(1)
+                url = mm.group(1).strip()
         parse = 0 if any(x in url.lower() for x in (".m3u8", ".mp4")) else 1
         await OmniBox.log("info", f"[play] playId={url[:80]}, parse={parse}")
         return {

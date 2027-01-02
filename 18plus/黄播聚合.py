@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 黄播聚合
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/黄播聚合.py
 # @description 国内成人直播聚合（卡哇伊/咪狐/花蝴蝶/蜜桃/77直播等），直连 FLV（wsSecret/wsTime）
 
@@ -191,9 +191,10 @@ async def play(params, context):
         or ""
     ).strip()
     if not play_id or not play_id.startswith("http"):
-        return {"parse": 0, "url": ""}
+        return {"parse": 0, "urls": [], "url": ""}
     return {
         "parse": 0,
+        "urls": [{"name": "播放", "url": play_id}],
         "url": play_id,
         "header": {
             "User-Agent": UA,
@@ -204,7 +205,7 @@ async def play(params, context):
 
 async def search(params, context):
     # 平台数量多，搜索仅在已加载平台标题里做简单匹配
-    key = str((params or {}).get("wd") or (params or {}).get("key") or "").strip().lower()
+    key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip().lower()
     if not key:
         return {"list": []}
     platforms = await _load_platforms()

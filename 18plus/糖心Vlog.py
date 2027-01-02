@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 糖心Vlog
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E7%B3%96%E5%BF%83Vlog.py
 # @description 糖心Vlog tangxinvlog.app（OmniBox）
 
@@ -82,6 +82,8 @@ async def _classes():
     ):
         slug = unquote(href).strip("/")
         title = _clean(name)
+        if any(k in title for k in ("蘿莉", "萝莉", "幼女", "loli")):
+            continue
         if slug and title and title not in [x["type_name"] for x in arr]:
             arr.append({"type_id": "tag/" + slug, "type_name": title})
     return arr
@@ -93,7 +95,7 @@ def _parse_list(html):
         href = _m(c, r'<a class="cover-link" href="([^"]+)"') or _m(
             c, r'href="([^"]*/v/\d+/[^"]*)"'
         )
-        m = re.search(r"/v/(\d+)/", href or "")
+        m = re.search(r"/v/([0-9a-zA-Z]+)/", href or "")
         if not m:
             continue
         vid = m.group(1)
@@ -164,7 +166,11 @@ async def _tags():
 async def home(params, context):
     try:
         classes = await _classes()
-        return {"class": classes, "list": [], "filters": {}}
+        try:
+            items = _parse_list(await _get(HOST + LANG + "/"))
+        except Exception:
+            items = []
+        return {"class": classes, "list": items, "filters": {}}
     except Exception as e:
         await OmniBox.log("error", "[home] %s" % e)
         return {
@@ -183,11 +189,12 @@ async def category(params, context):
         tid = unquote(str(p.get("categoryId") or p.get("tid") or "latest")).strip()
         page = _to_int(p.get("page"), 1) or 1
         if tid in ("latest", "最新"):
-            data = await _actors()
+            data = _parse_list(await _get(HOST + LANG + "/"))
             return {"list": data, "page": 1, "pagecount": 1, "limit": len(data), "total": len(data)}
         if tid in ("recommend", "推荐"):
-            data = await _tags()
-            return {"list": data, "page": 1, "pagecount": 1, "limit": len(data), "total": len(data)}
+            url = HOST + LANG + "/featured/" + ("" if page <= 1 else "%s/" % page)
+            data = _parse_list(await _get(url))
+            return {"list": data, "page": page, "pagecount": 999 if data else page, "limit": 30, "total": 999999}
         if tid.startswith("actor/"):
             slug = tid[6:]
             url = HOST + LANG + "/a/" + quote(slug, safe="") + ("/" if page <= 1 else "/%s" % page)
@@ -222,8 +229,8 @@ async def detail(params, context):
                     }
                 ]
             }
-        m = re.search(r"(\d+)", vid)
-        vid = m.group(1) if m else vid
+        m = re.search(r"/v/([0-9a-zA-Z]+)", vid)
+        vid = m.group(1) if m else vid.strip("/")
         h = await _get(HOST + LANG + "/v/%s/" % vid)
         name = _clean(_m(h, r"<h1[^>]*>(.*?)</h1>")) or vid
         pic = _m(h, r'<video[^>]+poster="([^"]+)"') or ("%s/%s/cover.jpg" % (CDN, vid))
@@ -262,7 +269,7 @@ async def search(params, context):
         for it in re.findall(r"<item>(.*?)</item>", h, re.S | re.I):
             title = _clean(_m(it, r"<title>(.*?)</title>"))
             link = _m(it, r"<link>(.*?)</link>")
-            m = re.search(r"/v/(\d+)/", link or "")
+            m = re.search(r"/v/([0-9a-zA-Z]+)/", link or "")
             if not m:
                 continue
             if key not in title.lower():
@@ -288,8 +295,8 @@ async def play(params, context):
     try:
         p = params or {}
         play_id = str(p.get("playId") or p.get("url") or "").strip()
-        m = re.search(r"(\d+)", play_id)
-        vid = m.group(1) if m else play_id
+        m = re.search(r"/v/([0-9a-zA-Z]+)", play_id)
+        vid = m.group(1) if m else play_id.strip("/")
         url = "%s/%s/index.m3u8" % (CDN, vid)
         headers = {
             "User-Agent": UA,

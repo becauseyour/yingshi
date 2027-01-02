@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 直播录屏
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/直播录屏.py
 # @description 直播录屏（OmniBox）：lubosp / lookluping，VIP直链 + 免费POST解析
 
@@ -235,8 +235,12 @@ async def category(params, context):
             return {"list": page_items, "page": page, "pagecount": pc, "total": len(pool)}
         base = VIP_CATS.get(tid)
         if base:
-            url = host + "/" + base + "/" if page == 1 else host + "/" + base + "/index_%d.html" % page
+            # 分页后缀站点混用：type01 为 index_N.php，其余多为 index_N.html
+            url = host + "/" + base + "/" if page == 1 else host + "/" + base + "/index_%d.php" % page
             _, body, _ = await _http(url, referer=host + "/")
+            if page > 1 and not _parse_vip(body):
+                url = host + "/" + base + "/index_%d.html" % page
+                _, body, _ = await _http(url, referer=host + "/")
             if "信息提示" in (body or "")[:2000]:
                 return {"list": [], "page": page, "pagecount": page, "total": 0}
             items = _parse_vip(body)

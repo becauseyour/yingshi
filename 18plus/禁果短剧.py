@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 禁果短剧
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/禁果短剧.py
 # @description 禁果短剧（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -167,7 +167,7 @@ class Spider:
         self.siteName = "禁果短剧"
         self.siteUrl = self.HOST
         self.brandName = "小七影视"
-        self.brandActor = "小七 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.lineName = "小七专线"
         self.token = ""
@@ -418,7 +418,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视交流群: @tvshare23",
+            "小七影视",
             "当前主站: %s" % self.siteUrl,
             rule
         ]
