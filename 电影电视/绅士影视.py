@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 绅士影视
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/绅士影视.py
 # @description 绅士影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -572,7 +572,7 @@ class Spider:
         self.siteName = "绅士影视"
         self.siteUrl = ("https:"+"//api.ffzyapi.com")
         self.brandName = "小七影视"
-        self.brandActor = "🦋 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.ua = ("Mozilla/"+"5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36")
         self.options = {}
@@ -1005,7 +1005,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视交流群: @tvshare23",
+            "小七影视",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

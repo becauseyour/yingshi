@@ -3,7 +3,7 @@
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
 // @dependencies: axios, cheerio
-// @version 1.0.9
+// @version 1.0.10
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/两个BT.js
 /**
  * ============================================================================
@@ -20,7 +20,7 @@ const OmniBox = require("omnibox_sdk");
 const host = "https://www.bttwoo.com";
 const def_headers = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+  Accept: "*/*", // 站点WAF对text/html型Accept做指纹验证返回403访问验证页，*/*可正常访问(2027-01-02实测)
   "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
   "Accept-Encoding": "gzip, deflate, br",
   Connection: "keep-alive",
@@ -972,12 +972,23 @@ async function play(params) {
       };
     } else {
       logInfo(`需要解析的播放页`);
-      const { url, header } = await OmniBox.sniffVideo(playUrl);
-      // 返回播放页URL，让播放器解析
+      const sniffed = await OmniBox.sniffVideo(playUrl).catch(() => null);
+      if (sniffed && sniffed.url) {
+        return {
+          urls: [{ name: "默认线路", url: sniffed.url }],
+          parse: 0,
+          header: sniffed.header || {},
+        };
+      }
+      // 嗅探无结果时网页兜底，避免返回空url
       return {
-        urls: [{ name: "默认线路", url: url }],
-        parse: 0,
-        header: header,
+        urls: [{ name: "默认线路", url: playUrl }],
+        parse: 1,
+        header: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+          Referer: host + "/",
+          Origin: host,
+        },
       };
     }
   } catch (e) {

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 采集合集
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/采集合集.py
 # @dependencies requests
 # @description 多站 CMS 聚合采集源：并发搜索、磁盘/内存缓存、成人源过滤
@@ -247,7 +247,14 @@ async def home(params, context):
             classes.append({"type_id": type_id, "type_name": clean_name})
             filters[type_id] = universal_filter
 
-        return {"class": classes, "list": [], "filters": filters}
+        items = []
+        if classes:
+            try:
+                cat = await category({"categoryId": classes[0]["type_id"], "page": 1}, context)
+                items = (cat.get("list") or [])[:20]
+            except Exception:
+                items = []
+        return {"class": classes, "list": items, "filters": filters}
     except Exception as e:
         await OmniBox.log("error", f"[home] 失败: {e}")
         return {"class": [], "list": [], "filters": {}}

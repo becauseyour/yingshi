@@ -2,7 +2,7 @@
 // @author @lucky_TJQ
 // @description 聚合玩偶、木偶、蜡笔、闪电、多多等网盘站点；支持刮削、弹幕、多线路、二级分类筛选、翻页、网盘排序；监控同步；多多=监控+本地，其余仅监控
 // @dependencies axios,cheerio
-// @version 1.3.3
+// @version 1.3.4
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%BD%91%E7%9B%98/%E7%8E%A9%E5%81%B6%E8%81%9A%E5%90%88.js
 
 const OmniBox = require("omnibox_sdk");
@@ -71,7 +71,7 @@ const WOGG_SITES = splitSites(process.env.WEB_SITE_WOGG || "https://www.wogg.net
 const MUOU_SITES = splitSites(process.env.WEB_SITE_MUOU || "");  // 当前已知域名均已失效，请通过环境变量 WEB_SITE_MUOU 配置
 const LABI_SITES = splitSites(process.env.WEB_SITE_LABI || "http://tvpanpan.site;https://www.mmpanpan.site;");
 const SHANDIAN_SITES = splitSites(process.env.WEB_SITE_SHANDIAN || "http://shandian.blog;http://sd.sduc.site;");
-const DUODUO_SITES = splitSites(process.env.WEB_SITE_DUODUO || "https://tv.yydsys.top;https://tv.yydsys.cc;https://tv.214521.xyz;https://yydsys.de5.net;");
+const DUODUO_SITES = splitSites(process.env.WEB_SITE_DUODUO || "https://pan.yydsys.de;https://tv.yydsys.top;https://tv.yydsys.cc;https://tv.214521.xyz;https://yydsys.de5.net;");
 // 已移除站点保留空数组，避免旧逻辑引用报错
 const WONIU4K_SITES = [];
 
@@ -178,7 +178,10 @@ if (ENABLE_SITE_MONITOR) {
     .catch((e) => OmniBox.log("warn", `[monitor] init sync skip: ${e && e.message ? e.message : e}`));
 }
 
-const INSECURE_HTTPS_AGENT = new https.Agent({ rejectUnauthorized: false });
+// 有代理环境变量时不用自定义agent：axios自定义agent会绕过环境代理导致直连aborted(2027-01-02实测)
+const INSECURE_HTTPS_AGENT = (process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy)
+  ? undefined
+  : new https.Agent({ rejectUnauthorized: false });
 
 // 仅保存蜗牛站点会话，避免聚合内其他站点互相污染 Cookie。
 let cookieStore = {};

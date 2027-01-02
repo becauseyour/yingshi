@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 茶杯狐
-# @version 1.0.1
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/%E8%8C%B6%E6%9D%AF%E7%8B%90.py
 # @description 茶杯狐（OmniBox）
 
@@ -44,7 +44,8 @@ def _fix(url):
 
 def _parse_list(html):
     res, seen = [], set()
-    for m in re.finditer(r'<div class="module-item">([\s\S]*?)</div>\s*</div>', html or "", re.S):
+    # 搜索页条目是 module-search-item, 列表页是 module-item
+    for m in re.finditer(r'<div class="module-(?:search-)?item">([\s\S]*?)(?=<div class="module-(?:search-)?item">|$)', html or "", re.S):
         item = m.group(1)
         href_m = re.search(r'href=["\']/movie/index(\d+)\.html["\']', item)
         if not href_m:

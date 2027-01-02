@@ -2,7 +2,7 @@
 // @name 如意资源
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持，类型筛选：支持
-// @version 1.0.2
+// @version 1.0.3
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/如意资源.js
 
 const OmniBox = require("omnibox_sdk");
@@ -307,26 +307,27 @@ const parsePlaySources = (vodItem) => {
   const playUrl = vodItem.vod_play_url || '';
   
   if (playUrl) {
-    const episodes = playUrl.split('#').map((item, index) => {
-      const parts = item.split('$');
-      const episodeName = parts[0] || `第${index + 1}集`;
-      const directUrl = parts[1] || '';
-      const fid = `${vodId}#${index}`;
-      const playMeta = { sid: vodId, fid: fid, v: vodName, e: index + 1, url: directUrl, isDirect: true };
-      return {
-        name: episodeName,
-        playId: `${directUrl}|||${encodeMeta(playMeta)}`,
-        _fid: fid,
-        _rawName: episodeName
-      };
-    }).filter(ep => ep.playId);
-    
-    if (episodes.length > 0) {
-      const sources = playFrom.split(',');
-      for (const source of sources) {
-        playSources.push({ name: source.trim(), episodes: episodes });
+    // MacCMS格式: vod_play_from与vod_play_url均以$$$分隔线路，线路内以#分隔集，集内以$分隔集名/地址
+    const sources = String(playFrom).split('$$$');
+    const urlGroups = String(playUrl).split('$$$');
+    urlGroups.forEach((group, sourceIndex) => {
+      const episodes = group.split('#').filter(Boolean).map((item, index) => {
+        const parts = item.split('$');
+        const episodeName = parts[0] || `第${index + 1}集`;
+        const directUrl = parts.slice(1).join('$') || '';
+        const fid = `${vodId}#${sourceIndex}#${index}`;
+        const playMeta = { sid: vodId, fid: fid, v: vodName, e: index + 1, url: directUrl, isDirect: true };
+        return {
+          name: episodeName,
+          playId: `${directUrl}|||${encodeMeta(playMeta)}`,
+          _fid: fid,
+          _rawName: episodeName
+        };
+      }).filter(ep => ep.playId && !ep.playId.startsWith('|||'));
+      if (episodes.length > 0) {
+        playSources.push({ name: (sources[sourceIndex] || `线路${sourceIndex + 1}`).trim(), episodes });
       }
-    }
+    });
   }
   return playSources;
 };

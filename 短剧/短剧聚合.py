@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 短剧聚合
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/短剧/短剧聚合.py
 # @description 短剧聚合（河马/围观，OmniBox）
 
@@ -61,8 +61,8 @@ async def home(params, context):
 async def category(params, context):
     try:
         p = params or {}
-        tid = str(p.get("categoryId") or p.get("type_id") or "河马")
-        page = int(p.get("page") or 1)
+        tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "河马")
+        page = int(p.get("page") or p.get("pg") or 1)
         items = []
         if tid == "河马":
             url = f"{HEMA_HOST}/browse/462/{page}"
@@ -72,11 +72,15 @@ async def category(params, context):
                 if b.get("bookId"):
                     items.append({"vod_id": f"河马@{b['bookId']}", "vod_name": str(b.get("bookName") or ""), "vod_pic": str(b.get("coverWap") or ""), "vod_remarks": f"{b.get('totalChapterNum','')}集"})
         elif tid == "围观":
-            url = f"{WEIGUAN_HOST}/drama/home/search?version_code=1500&os_type=1"
+            url = f"{WEIGUAN_HOST}/drama/home/search?version_code=1600&os_type=1"
             data = await _post(url, {"audience": "全部", "order": "最新", "page": page, "pageSize": 30, "searchWord": "", "subject": ""})
             for i in data.get("data") or []:
                 items.append({"vod_id": f"围观@{i.get('oneId')}", "vod_name": str(i.get("title") or ""), "vod_pic": str(i.get("horzPoster") or i.get("vertPoster") or ""), "vod_remarks": f"{i.get('episodeCount','')}集"})
-        return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 20 else 0), "total": len(items)}
+        if tid == "河马":
+            pc = int(data.get("props", {}).get("pageProps", {}).get("pages") or page)
+        else:
+            pc = page + (1 if len(items) >= 30 else 0)
+        return {"list": items, "page": page, "pagecount": pc, "total": len(items)}
     except Exception as e:
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -84,17 +88,37 @@ async def category(params, context):
 async def search(params, context):
     try:
         p = params or {}
-        keyword = (p.get("keyword") or "").strip()
+        keyword = (p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
+        page = int(p.get("page") or p.get("pg") or 1)
         if not keyword:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0}
         items = []
-        url = f"{HEMA_HOST}/search?searchValue={quote(keyword)}&page=1"
-        html = await _get(url, {"User-Agent": UA, "Referer": HEMA_HOST + "/"})
-        data = _next_data(html)
-        for b in data.get("props", {}).get("pageProps", {}).get("bookList") or []:
-            if b.get("bookId"):
-                items.append({"vod_id": f"河马@{b['bookId']}", "vod_name": str(b.get("bookName") or ""), "vod_pic": str(b.get("coverWap") or ""), "vod_remarks": "[河马]"})
-        return {"list": items, "page": 1, "pagecount": 1, "total": len(items)}
+        # 河马：搜索页客户端渲染无数据，走官网搜索 API（2027-01-02 实测）
+        try:
+            res = await OmniBox.request(
+                HEMA_HOST + "/seo/video/6007",
+                {"method": "POST",
+                 "headers": {"User-Agent": UA, "Referer": HEMA_HOST + "/search",
+                             "Content-Type": "application/json",
+                             "pname": "www.kuaikaw.cn", "tmpid": "a1b2c3d4e5f6g7h8"},
+                 "body": json.dumps({"sourceType": 1, "keyword": keyword, "index": page}),
+                 "timeout": 15})
+            d = (json.loads(res.get("body") or "{}").get("data") or {})
+            for b in d.get("bookList") or []:
+                if b.get("bookId"):
+                    items.append({"vod_id": f"河马@{b['bookId']}", "vod_name": str(b.get("bookName") or ""), "vod_pic": str(b.get("coverWap") or ""), "vod_remarks": "[河马]"})
+        except Exception:
+            pass
+        # 围观：searchWord 搜索
+        try:
+            url = f"{WEIGUAN_HOST}/drama/home/search?version_code=1600&os_type=1"
+            data = await _post(url, {"audience": "全部", "order": "最新", "page": page, "pageSize": 30, "searchWord": keyword, "subject": ""})
+            for i in data.get("data") or []:
+                if i.get("oneId"):
+                    items.append({"vod_id": f"围观@{i.get('oneId')}", "vod_name": str(i.get("title") or ""), "vod_pic": str(i.get("horzPoster") or i.get("vertPoster") or ""), "vod_remarks": f"[围观] {i.get('episodeCount','')}集"})
+        except Exception:
+            pass
+        return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 30 else 0), "total": len(items)}
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -102,7 +126,7 @@ async def search(params, context):
 async def detail(params, context):
     try:
         p = params or {}
-        vid = str(p.get("videoId") or p.get("id") or "").strip()
+        vid = str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
         if not vid or "@" not in vid:
             return {"list": []}
         plat, did = vid.split("@", 1)
@@ -117,13 +141,13 @@ async def detail(params, context):
                 name = ch.get("chapterName") or "播放"
                 vo = ch.get("chapterVideoVo") or {}
                 direct = vo.get("mp4") or vo.get("mp4720p") or vo.get("vodMp4Url")
-                if direct and re.search(r"\.(mp4|m3u8)", str(direct), re.I):
+                if direct and str(direct).startswith("http"):
                     eps.append({"name": name, "playId": direct})
                 else:
                     eps.append({"name": name, "playId": f"{did}+{ch.get('chapterId')}"})
             return {"list": [{"vod_id": vid, "vod_name": str(book.get("title") or book.get("bookName") or did), "vod_pic": str(book.get("coverWap") or ""), "vod_play_sources": [{"name": "河马", "episodes": eps}]}]}
         elif plat == "围观":
-            url = f"{WEIGUAN_HOST}/drama/home/shortVideoDetail?oneId={did}&page=1&pageSize=1000&queryAll=true"
+            url = f"{WEIGUAN_HOST}/drama/home/shortVideoDetail?oneId={did}&page=1&pageSize=1000&queryAll=true&version_code=1600&os_type=1"
             res = await OmniBox.request(url, {"method": "GET", "headers": {"User-Agent": "okhttp/5.1.0"}, "timeout": 15})
             body = res.get("body") or ""
             data = json.loads(body) if body.startswith("{") else {}
@@ -143,11 +167,11 @@ async def detail(params, context):
 async def play(params, context):
     try:
         p = params or {}
-        pid = str(p.get("playId") or "").strip()
+        pid = str(p.get("playId") or p.get("url") or p.get("id") or "").strip()
         headers = {"User-Agent": UA, "Referer": HEMA_HOST + "/"}
         if not pid:
             return {"urls": [], "parse": 0, "header": headers}
-        if pid.startswith("http") and re.search(r"\.(mp4|m3u8)", pid, re.I):
+        if pid.startswith("http"):
             return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
         if "+" in pid:
             drama_id, chapter_id = pid.split("+", 1)

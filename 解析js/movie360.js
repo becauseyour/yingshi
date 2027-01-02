@@ -2,7 +2,7 @@
 // @name 360影视
 // @author 梦
 // @description 360影视 OmniBox 源；解析接口通过全局环境变量 PARSE_APIS 配置，按顺序循环尝试
-// @version 1.0.3
+// @version 1.0.4
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/解析/movie360.js
 
 const OmniBox = require("omnibox_sdk");
@@ -422,13 +422,7 @@ async function tryParseApi(api, targetUrl, flag) {
     }
   }
 
-  return {
-    parse: 1,
-    url: targetUrl,
-    urls: [{ name: "播放页", url: targetUrl }],
-    header: {},
-    headers: {},
-  };
+  return null; // 本解析源未解析出直链，交给resolvePlay试下一个解析源，全部失败才网页兜底
 }
 
 async function resolvePlay(targetUrl, flag, parserEntry) {
@@ -449,7 +443,7 @@ async function resolvePlay(targetUrl, flag, parserEntry) {
     try {
       await OmniBox.log("info", `[movie360][play] 尝试解析 api=${api.url}, flag=${flag}, url=${targetUrl}`);
       const parsed = await tryParseApi(api.url, targetUrl, flag);
-      if (parsed?.url) return parsed;
+      if (parsed?.url && parsed.parse === 0) return parsed;
     } catch (e) {
       await OmniBox.log("warn", `[movie360][play] 解析失败 api=${api.url}, message=${e.message}`);
     }

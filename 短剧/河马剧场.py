@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 河马剧场
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/短剧/河马剧场.py
 # @description 河马剧场短剧（OmniBox）
 
@@ -74,8 +74,8 @@ async def home(params, context):
 async def category(params, context):
     try:
         p = params or {}
-        tid = str(p.get("categoryId") or p.get("type_id") or "462")
-        page = int(p.get("page") or 1)
+        tid = str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "462")
+        page = int(p.get("page") or p.get("pg") or 1)
         url = f"{HOST}/browse/{tid}/{page}"
         html = await _get(url)
         data = _next_data(html)
@@ -90,16 +90,26 @@ async def category(params, context):
 async def search(params, context):
     try:
         p = params or {}
-        keyword = (p.get("keyword") or "").strip()
-        page = int(p.get("page") or 1)
+        keyword = (p.get("keyword") or p.get("wd") or p.get("key") or "").strip()
+        page = int(p.get("page") or p.get("pg") or 1)
         if not keyword:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0}
-        url = f"{HOST}/search?searchValue={quote(keyword)}&page={page}"
-        html = await _get(url)
-        data = _next_data(html)
-        props = data.get("props", {}).get("pageProps", {})
-        items = _cards(props.get("bookList"))
-        return {"list": items, "page": page, "pagecount": int(props.get("pages") or 1), "total": len(items)}
+        # 搜索页为客户端渲染（__NEXT_DATA__ 无 bookList），改走官网搜索 API
+        # POST /seo/video/6007 {sourceType:1, keyword, index:page}（2027-01-02 实测）
+        res = await OmniBox.request(
+            HOST + "/seo/video/6007",
+            {"method": "POST",
+             "headers": {"User-Agent": UA, "Referer": HOST + "/search",
+                         "Content-Type": "application/json",
+                         "pname": "www.kuaikaw.cn", "tmpid": "a1b2c3d4e5f6g7h8"},
+             "body": json.dumps({"sourceType": 1, "keyword": keyword, "index": page}),
+             "timeout": 15})
+        data = json.loads(res.get("body") or "{}")
+        d = data.get("data") or {}
+        items = _cards(d.get("bookList"))
+        total = int(d.get("totalSize") or len(items))
+        return {"list": items, "page": page,
+                "pagecount": max(1, (total + 9) // 10), "total": total}
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
@@ -124,7 +134,7 @@ async def detail(params, context):
             name = ch.get("chapterName") or "播放"
             vo = ch.get("chapterVideoVo") or {}
             direct = vo.get("mp4") or vo.get("mp4720p") or vo.get("vodMp4Url")
-            if direct and re.search(r"\.(mp4|m3u8)", str(direct), re.I):
+            if direct and str(direct).startswith("http"):
                 eps.append({"name": name, "playId": direct})
             else:
                 eps.append({"name": name, "playId": f"{vid}+{cid}"})
@@ -138,11 +148,11 @@ async def detail(params, context):
 async def play(params, context):
     try:
         p = params or {}
-        pid = str(p.get("playId") or "").strip()
+        pid = str(p.get("playId") or p.get("url") or p.get("id") or "").strip()
         headers = {"User-Agent": UA, "Referer": HOST + "/"}
         if not pid:
             return {"urls": [], "parse": 0, "header": headers}
-        if re.search(r"\.(mp4|m3u8)", pid, re.I) and pid.startswith("http"):
+        if pid.startswith("http"):
             return {"urls": [{"name": "播放", "url": pid}], "parse": 0, "header": headers}
         if "+" in pid:
             drama_id, chapter_id = pid.split("+", 1)

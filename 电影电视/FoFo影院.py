@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name FoFo影院
-# @version 1.0.1
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/FoFo影院.py
 # @description FoFo影院（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -16,6 +16,8 @@ except Exception:
     import urllib.error as _urlerr
     import urllib.parse as _urlparse
     import http.cookiejar as _cookiejar
+    import gzip as _gzip
+    import zlib as _zlib
     class _Resp:
         def __init__(self, status, body, headers=None, url=""):
             self.status_code = status
@@ -41,6 +43,26 @@ except Exception:
                 yield self.content[i:i + (chunk_size or 8192)]
         def close(self):
             pass
+    def _maybe_decompress(body, headers):
+        # 服务端/中间代理可能无视 identity 仍返回 gzip/deflate，垫片必须解压（同 ASMR吧 v1.0.3）
+        if not body:
+            return body
+        try:
+            enc = ""
+            try:
+                enc = (headers.get("Content-Encoding") or headers.get("content-encoding") or "").lower()
+            except Exception:
+                pass
+            if "gzip" in enc or body[:2] == b"\x1f\x8b":
+                return _gzip.decompress(body)
+            if "deflate" in enc:
+                try:
+                    return _zlib.decompress(body)
+                except Exception:
+                    return _zlib.decompress(body, -_zlib.MAX_WBITS)
+        except Exception:
+            pass
+        return body
     def _do_once(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         if isinstance(timeout, (tuple, list)):
@@ -80,9 +102,9 @@ except Exception:
                     body = getattr(_e, "partial", b"") or b""
                     if not body:
                         raise
-                return _Resp(resp.status, body, resp.headers, resp.geturl())
+                return _Resp(resp.status, _maybe_decompress(body, resp.headers), resp.headers, resp.geturl())
         except _urlerr.HTTPError as e:
-            return _Resp(e.code, e.read(), e.headers, url)
+            return _Resp(e.code, _maybe_decompress(e.read(), e.headers), e.headers, url)
     def _do(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         last = None
@@ -100,17 +122,20 @@ except Exception:
             self.cookies = {}
             self._jar = _cookiejar.CookieJar()
             self._opener = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self._jar))
+            self._opener_insecure = _urlreq.build_opener(
+                _urlreq.HTTPCookieProcessor(self._jar),
+                _urlreq.HTTPSHandler(context=_ssl._create_unverified_context()))
         def _merge(self, headers):
             h = dict(self.headers); h.update(headers or {})
             return h
         def get(self, url, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("GET", url, self._merge(headers), timeout=timeout,
-                       opener=self._opener, **kw)
+                       opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def post(self, url, data=None, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("POST", url, self._merge(headers), data=data,
-                       timeout=timeout, opener=self._opener, **kw)
+                       timeout=timeout, opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def close(self):
             pass
     class _RequestsShim:
@@ -410,8 +435,19 @@ class _SpiderImpl(Spider):
             {"type_id": "zongyi", "type_name": "综艺"},
             {"type_id": "dongman", "type_name": "动漫"},
         ]
-        resp = self.fetch(self.site_url + "/", headers=self.headers)
-        videos = self._extract_videos(resp.text) if resp else []
+        videos = []
+        try:
+            resp = self.fetch(self.site_url + "/", headers=self.headers)
+            videos = self._extract_videos(resp.text) if resp else []
+        except Exception:
+            videos = []
+        if not videos:
+            # 首页根路径偶被站点关闭连接, 用电影分类页兜底填充
+            try:
+                resp = self.fetch(self.site_url + "/dianying?page=1", headers=self.headers)
+                videos = self._extract_videos(resp.text) if resp else []
+            except Exception:
+                videos = []
         return {
             "class": categories,
             "list": videos[:30],
@@ -659,16 +695,27 @@ async def home(params,context):
 async def category(params,context):
     p=params or {}; tid=str(p.get("categoryId") or p.get("tid") or p.get("type_id") or "").strip(); page=_page(p)
     extend=p.get("filters") or p.get("extend") or {}
-    try:
-        result=await _call(_get_singleton().categoryContent,tid,page,True,extend) or {}
-        return {"list":result.get("list") or [],"page":page,"pagecount":result.get("pagecount") or page,"limit":result.get("limit") or 20,"total":result.get("total") or 0}
-    except Exception as e:
-        await OmniBox.log("error","[category] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
+    for _attempt in range(2):
+        try:
+            result=await _call(_get_singleton().categoryContent,tid,page,True,extend) or {}
+            if result.get("list") or _attempt:
+                return {"list":result.get("list") or [],"page":page,"pagecount":result.get("pagecount") or page,"limit":result.get("limit") or 20,"total":result.get("total") or 0}
+        except Exception as e:
+            if _attempt:
+                await OmniBox.log("error","[category] 失败: %s"%e); return {"list":[],"page":page,"pagecount":page,"total":0}
 async def detail(params,context):
     p=params or {}; vid=str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
     if not vid: return {"list":[]}
+    result={}
+    for _attempt in range(2):
+        try:
+            result=await _call(_get_singleton().detailContent,[vid]) or {}
+            if result.get("list") or _attempt:
+                break
+        except Exception as e:
+            if _attempt:
+                await OmniBox.log("error","[detail] 失败: %s"%e); return {"list":[]}
     try:
-        result=await _call(_get_singleton().detailContent,[vid]) or {}
         out=[]
         for vod in result.get("list") or []:
             vod=dict(vod)

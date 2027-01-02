@@ -3,7 +3,7 @@
 // @author 梦
 // @description 资源网：详情与资源列表已接入；支持磁力/网盘资源展示
 // @dependencies cheerio
-// @version 1.2.6
+// @version 1.2.7
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/磁力/不太灵.js
 
 const OmniBox = require("omnibox_sdk");
@@ -19,7 +19,7 @@ const MAGNET_PLAY_HEADERS = {
   "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
   Cookie: "",
 };
-const DRIVE_TYPE_CONFIG = (process.env.DRIVE_TYPE_CONFIG || "quark;uc;baidu;xunlei;ali;alipan;123pan;tianyi;115").split(';').map(t => t.trim().toLowerCase()).filter(Boolean);
+const DRIVE_TYPE_CONFIG = (process.env.DRIVE_TYPE_CONFIG || "quark;uc;baidu;xunlei;ali;alipan;123pan;tianyi;115;guangya").split(';').map(t => t.trim().toLowerCase()).filter(Boolean);
 const SOURCE_NAMES_CONFIG = (process.env.SOURCE_NAMES_CONFIG || "本地代理;服务端代理;直连").split(';').map(s => s.trim()).filter(Boolean);
 const DRIVE_ORDER = (process.env.DRIVE_ORDER || "baidu;tianyi;quark;uc;115;xunlei;ali;123pan").split(';').map(s => s.trim().toLowerCase()).filter(Boolean);
 
@@ -211,6 +211,13 @@ function sortEpisodesByEpisodeNumber(episodes = []) {
     if (aRangeEnd !== bRangeEnd) return aRangeEnd - bRangeEnd;
     return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hans-CN');
   });
+}
+
+function hasPlayableLink(ep) {
+  const pid = String(ep?.playId || "");
+  if (!pid) return false;
+  if (/^(magnet:|ed2k:\/\/|https?:\/\/)/i.test(pid)) return true;
+  try { const m = JSON.parse(pid); return Boolean(m.link || m.shareURL); } catch { return false; }
 }
 
 function buildSeedEpisode(item, fallbackTitle, extra = {}) {
@@ -414,7 +421,7 @@ async function detail(params, context) {
         index: idx + 1,
         directPlayable: true,
         simplePlayId: true,
-      })));
+      }))).filter(hasPlayableLink); // 站点磁力zlink已VIP墙清空(need_vip=1)，空link线路不展示
       if (episodes.length) {
         const prefix = getSeedSourcePrefix(episodes[0]?.seedType || 'magnet');
         playSources.push({ name: `${prefix}·${group}`, episodes: episodes.map(({ seedType, episodeNumber, episodeRangeStart, episodeRangeEnd, ...rest }) => rest) });
@@ -430,7 +437,7 @@ async function detail(params, context) {
         index: idx + 1,
         directPlayable: true,
         simplePlayId: true,
-      })));
+      }))).filter(hasPlayableLink); // 站点磁力zlink已VIP墙清空(need_vip=1)，空link线路不展示
       if (episodes.length) {
         const prefix = getSeedSourcePrefix(episodes[0]?.seedType || 'magnet');
         playSources.push({ name: `${prefix}资源`, episodes: episodes.map(({ seedType, episodeNumber, episodeRangeStart, episodeRangeEnd, ...rest }) => rest) });
@@ -568,7 +575,7 @@ async function play(params, context) {
       meta = { link: raw, title: "资源", displayName: "资源" };
     }
 
-    const link = String(meta.link || meta.shareURL || raw || "").trim();
+    const link = String(meta.link || meta.shareURL || (raw.startsWith("{") ? "" : raw) || "").trim(); // raw为JSON meta时不能把JSON本身当link
     const seedType = String(meta.seedType || normalizeSeedType("", link));
     const directPlayable = Boolean(meta.directPlayable ?? isDirectPlayableSeedType(seedType));
     await OmniBox.log("info", `[不太灵][play] type=${seedType}, directPlayable=${directPlayable}, link=${link}, shareURL=${meta.shareURL || ""}, fileId=${meta.fileId || ""}`);
@@ -620,6 +627,7 @@ async function play(params, context) {
         headers: header};
     }
 
+    if (!link) return { parse: 0, urls: [], header: {} }; // VIP墙空link等无可用地址
     return {
       parse: 1,
       url: link,

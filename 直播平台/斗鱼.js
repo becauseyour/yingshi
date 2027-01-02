@@ -1,10 +1,10 @@
 // @name 斗鱼直播
-// @version 2.0.0
+// @version 2.0.1
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/斗鱼.js
 // @description 斗鱼直播 OmniBox 源（JS 版）：实时在线列表；执行官方签名 JS 取流直链
 
 /**
- * 斗鱼直播 — OmniBox JS v2.0.0
+ * 斗鱼直播 — OmniBox JS v2.0.1
  * 说明: 取流签名需执行斗鱼混淆 JS（ub98484234），Python 版无法执行，故改 JS 版。
  * 列表: /gapi/rkc/directory/mixList/{tid}/{page}（每页 120，客户端 60/页切片）
  * 取流: /swf_api/homeH5Enc 取签名函数 -> /lapi/live/getH5Play/{rid}
@@ -49,6 +49,7 @@ function request(url, opts = {}) {
       "User-Agent": UA,
       "Accept": "application/json, text/plain, */*",
       "Accept-Language": "zh-CN,zh;q=0.9",
+      "Accept-Encoding": "identity",
       "Referer": opts.referer || HOST + "/",
     }, opts.headers || {});
     const cookieStr = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join("; ");
@@ -239,18 +240,31 @@ async function search(params, context) {
   const page = Math.max(1, parseInt(p.page || p.pg || 1, 10) || 1);
   if (!keyword) return { list: [], page, pagecount: page, total: 0, limit: 20 };
   try {
-    const url = `${HOST}/japi/search/api/searchLiveInRoom?kw=${encodeURIComponent(keyword)}&page=${page}&pageSize=20`;
-    const data = await getJson(url);
-    let relate = ((data.data || {}).relateRoom) || ((data.data || {}).list) || [];
+    // searchLiveInRoom 已下线(404)，改 searchShow（2027-01-02 实测 relateShow）
+    const url = `${HOST}/japi/search/api/searchShow?kw=${encodeURIComponent(keyword)}&page=${page}&pageSize=20`;
+    let data = await getJson(url);
+    if (Number(data.error) === 9) {
+      // 搜索限频：等 1.5s 重试一次
+      await OmniBox.log("warn", "[斗鱼][search] 限频重试 kw=" + keyword);
+      await new Promise((r) => setTimeout(r, 1500));
+      data = await getJson(url);
+    }
+    if (Number(data.error) !== 0) {
+      await OmniBox.log("warn", `[斗鱼][search] error=${data.error} msg=${data.msg || ""}`);
+    }
+    let relate = ((data.data || {}).relateShow) || ((data.data || {}).relateRoom) || ((data.data || {}).list) || [];
     const cards = [];
     for (const it of relate) {
       const room = it.roomInfo || it;
+      if (room.isLive !== undefined && Number(room.isLive) !== 1) continue;
+      const hot = String(room.hot || "");
+      const online = hot.includes("万") ? Math.round(parseFloat(hot) * 10000) : (room.online || room.ol || 0);
       const c = roomItem({
         rid: room.rid || room.room_id,
-        rn: room.room_name || room.rn,
-        nn: room.nickname || room.nn,
-        ol: room.online || room.ol || 0,
-        av: room.avatar || room.room_src,
+        rn: room.roomName || room.room_name || room.rn,
+        nn: room.nickName || room.nickname || room.nn,
+        ol: online,
+        av: room.roomSrc || room.avatar || room.room_src,
         c2name: room.cateName || room.c2name,
       });
       if (c) cards.push(c);

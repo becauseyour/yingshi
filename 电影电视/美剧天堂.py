@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 美剧天堂
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/%E7%BE%8E%E5%89%A7%E5%A4%A9%E5%A0%82.py
 # @description 美剧天堂 meijutt.cc（OmniBox）
 
@@ -85,7 +85,13 @@ async def _get(path_or_url):
 
 async def home(params, context):
     try:
-        return {"class": CLASSES, "list": [], "filters": {}}
+        items = []
+        try:
+            cat = await category({"categoryId": CLASSES[0]["type_id"], "page": 1}, context)
+            items = cat.get("list") or []
+        except Exception:
+            items = []
+        return {"class": CLASSES, "list": items, "filters": {}}
     except Exception as e:
         await OmniBox.log("error", "[home] %s" % e)
         return {"class": [], "list": [], "filters": {}}

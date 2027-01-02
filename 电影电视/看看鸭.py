@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 看看鸭
-# @version 1.0.0
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/看看鸭.py
 # @description 看看鸭（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import base64
@@ -13,9 +13,9 @@ import urllib.parse
 from spider_runner import OmniBox, run
 
 BRAND_NAME = "小七影视"
-BRAND_ACTOR = "小七 TG群: @tvshare23"
+BRAND_ACTOR = "小七影视"
 BRAND_DIRECTOR = "小七影视"
-TG_GROUP = ("http"+"s://t.me/tvshare23")
+TG_GROUP = ""
 BASE = ('ht'+'tps://www.kankanya.me')
 HOST = ('www.kank'+'anya.me')
 UA = ("Mozilla"+"/5.0 (iPhone; CPU iPhone OS 16_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.1 Mobile/15E148 Safari/604.1")
@@ -356,7 +356,7 @@ def format_remarks(brand="小七影视", meta=""):
 
 def _brand_content(site_url, body):
     lines = [
-        "小七影视官方交流群：@tvshare23",
+        "小七影视",
         "当前主站：" + site_url,
         "━" * 28,
         "━" * 7,
