@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
-# @version 1.0.5
-# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤
+# @version 1.0.6
+# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
+import asyncio
 import base64
 import gzip
 import html as html_lib
@@ -17,11 +18,11 @@ _TITLE_BLOCKLIST = ("萝莉", "幼女", "幼齒", "幼齿", "小学生", "初中
 _AD_TITLE_KEYWORDS = ("广告", "sponsor", "推广", "赞助")
 
 HOSTS = [
-    "https://716.sol148.com/",
     "https://sp2026.com/",
     "https://a.26702.app/",
-    "https://91porn.com/",
     "https://a.91kp.net/",
+    "https://716.sol148.com/",
+    "https://91porn.com/",
     "https://9p234.com/",
     "https://btc620.com/",
     "https://91porn.fun/",
@@ -97,25 +98,46 @@ def _content_ok(text):
     t = text.strip()
     if len(t) < 300:
         return False
-    low = t.lower()
-    for bad in (
-        "cf-browser-verification",
-        "challenge-platform",
-        "just a moment",
-        "attention required",
-        "cdn-cgi/l/chk_jsch",
-    ):
-        if bad in low:
-            return False
-    if "我已年满18岁" in t or "i am at least 18 years" in low:
-        return False
-    for good in ("view_video.php", "viewkey=", "strencode2", "strencode(", "player_one", "是真的"):
+    # 好标记优先：正常页也带 CF JSD 信标 challenge-platform/scripts/jsd，
+    # 先查坏标记会误杀 716.sol148.com/91porn.com（2027-01-02 逐域名实测：
+    # 两域名 index/v.php 均 200 且 viewkey 24+/42+，但带信标）。
+    # 有视频链接/播放器标记即合格，不再看挑战字样。
+    if t.count("viewkey=") >= 3 or "view_video.php" in t:
+        return True
+    for good in ("strencode2", "strencode(", "player_one", "是真的"):
         if good in t:
             return True
-    return len(t) > 3000
+    return False
 
 
-async def _request_once(url, referer="", timeout=12):
+def _decode_body(body):
+    if isinstance(body, bytes):
+        raw = body
+    else:
+        text = str(body or "")
+        if text[:2] == "\x1f\x8b" or text[:1] == "\x78":
+            raw = text.encode("latin1", errors="ignore")
+        else:
+            return text
+    try:
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        elif raw[:1] == b"\x78":
+            raw = zlib.decompress(raw)
+    except Exception:
+        pass
+    try:
+        return raw.decode("utf-8")
+    except Exception:
+        return raw.decode("latin1", errors="ignore")
+
+
+def _title_snippet(text):
+    m = re.search(r"<title>(.*?)</title>", text or "", re.I | re.S)
+    return _clean_text(m.group(1))[:40] if m else ""
+
+
+async def _request_once(url, referer="", timeout=8):
     headers = {
         "User-Agent": UA,
         "Referer": referer or _state["host"],
@@ -125,65 +147,24 @@ async def _request_once(url, referer="", timeout=12):
     }
     try:
         res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": timeout})
-        status = int(res.get("statusCode") or 0)
+        if not isinstance(res, dict):
+            return -1, ""
+        status = int(res.get("statusCode") or res.get("status") or res.get("code") or 0)
         body = res.get("body")
-        if isinstance(body, bytes):
-            if body[:2] == b"\x1f\x8b":
-                try:
-                    body = gzip.decompress(body)
-                except Exception:
-                    pass
-            try:
-                text = body.decode("utf-8")
-            except Exception:
-                text = body.decode("latin1", errors="ignore")
-        else:
-            text = str(body or "")
-        return status, text
+        if body is None:
+            body = res.get("content") or res.get("data") or res.get("text") or ""
+        return status, _decode_body(body)
     except Exception as e:
-        return -1, str(e)
+        return -1, type(e).__name__
 
 
-async def _probe_host(host):
-    base = host.rstrip("/")
-    code, text = await _request_once(base + "/zj.php", referer=host, timeout=8)
-    if code == 200 and "鉴别网站真假" in text and "是真的" in text:
-        return True
-    code, text = await _request_once(base + "/index.php", referer=host, timeout=8)
-    return code == 200 and _content_ok(text)
-
-
-async def _discover_host():
-    # cache
-    try:
-        cached = await OmniBox.getCache("91porn_valid_host")
-        if cached and str(cached).startswith("http"):
-            cand = str(cached).strip().rstrip("/") + "/"
-            if cand in HOSTS and await _probe_host(cand):
-                _state["host"] = cand
-                _state["checked"] = True
-                return
-    except Exception:
-        pass
-    for host in HOSTS:
-        if await _probe_host(host):
-            _state["host"] = host
-            _state["checked"] = True
-            try:
-                await OmniBox.setCache("91porn_valid_host", host, 3600)
-            except Exception:
-                pass
-            return
-    _state["checked"] = True
-
-
-async def _fetch(url, referer="", timeout=12):
-    if not _state["checked"]:
-        await _discover_host()
-
-    host_order = [_state["host"]] + [h for h in HOSTS if h != _state["host"]]
-    tried = set()
-    for host in host_order:
+async def _fetch(url, referer="", timeout=8):
+    # 域名并行竞速，首个内容合格者胜出，总预算约 timeout 秒。
+    # 旧版串行 discover（9 域名×2 探测×8s）+ 串行 fetch 在用户网络
+    # 慢/被拦时总耗时过百秒，handler 超时即列表为空。
+    order = [_state["host"]] + [h for h in HOSTS if h != _state["host"]]
+    targets = []
+    for host in order:
         target = url
         replaced = False
         for old in HOSTS:
@@ -193,18 +174,37 @@ async def _fetch(url, referer="", timeout=12):
                 break
         if not replaced and not target.startswith("http"):
             target = host.rstrip("/") + "/" + target.lstrip("/")
-        if target in tried:
-            continue
-        tried.add(target)
+        if target not in [t for _, t in targets]:
+            targets.append((host, target))
+
+    async def _one(host, target):
         code, text = await _request_once(target, referer=referer or host, timeout=timeout)
-        if code == 200 and _content_ok(text):
-            if host != _state["host"]:
-                _state["host"] = host
+        return host, target, code, text
+
+    tasks = [asyncio.ensure_future(_one(h, t)) for h, t in targets]
+    try:
+        pending = set(tasks)
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
                 try:
-                    await OmniBox.setCache("91porn_valid_host", host, 3600)
-                except Exception:
-                    pass
-            return 200, text
+                    host, target, code, text = task.result()
+                except Exception as e:
+                    await OmniBox.log("warn", "[91porn][fetch] exc=%s" % type(e).__name__)
+                    continue
+                if code == 200 and _content_ok(text):
+                    _state["host"] = host
+                    _state["checked"] = True
+                    return 200, text
+                await OmniBox.log(
+                    "warn",
+                    "[91porn][fetch] url=%s status=%s len=%s title=%s"
+                    % (target[:90], code, len(text or ""), _title_snippet(text)),
+                )
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
     return 404, ""
 
 
@@ -388,9 +388,12 @@ def _get_ev_url(html, detail_url, host):
 async def home(params, context):
     classes = [{"type_id": k, "type_name": v} for k, v in CLASS_MAP.items()]
     try:
-        await _discover_host()
-        code, html = await _fetch(_state["host"] + "index.php")
-        lst = _parse_video_items(html, _state["host"])
+        lst = []
+        for path in ("index.php", "v.php?category=watch&viewtype=basic&page=1", "v.php?category=hot&viewtype=basic&page=1"):
+            code, html = await _fetch(_state["host"] + path)
+            lst = _parse_video_items(html, _state["host"])
+            if lst:
+                break
         await OmniBox.log("info", "[91porn][home] host=%s list=%s" % (_state["host"], len(lst)))
         return {"class": classes, "list": lst}
     except Exception as e:
@@ -408,6 +411,9 @@ async def category(params, context):
             url = "%sv.php?category=%s&viewtype=basic&page=%s" % (_state["host"], tid, pg)
         code, html = await _fetch(url)
         lst = _parse_video_items(html, _state["host"])
+        if not lst and pg == 1 and tid != "watch":
+            code, html = await _fetch(_state["host"] + "v.php?category=watch&viewtype=basic&page=1")
+            lst = _parse_video_items(html, _state["host"])
         pagecount = _parse_pagecount(html) or (pg + 1 if len(lst) >= 18 else pg)
         await OmniBox.log("info", "[91porn][category] tid=%s page=%s list=%s" % (tid, pg, len(lst)))
         return {"list": lst, "page": pg, "pagecount": pagecount, "total": pagecount * max(1, len(lst))}
@@ -448,7 +454,8 @@ async def detail(params, context):
         code, html = await _fetch(detail_url, referer=_state["host"])
         video_url = _extract_video_url_from_html(html)
 
-        if not video_url:
+        login_wall = any(k in html for k in ("最新视频仅限登录", "仅限登录用户", "登录后观看", "请先登录"))
+        if not video_url and not login_wall:
             candidates = []
             ev_url = _get_ev_url(html, detail_url, _state["host"])
             if ev_url:
@@ -467,8 +474,10 @@ async def detail(params, context):
                 except Exception:
                     continue
 
+        ep_name = "高清"
         if not video_url:
             video_url = detail_url
+            ep_name = "网页（需登录）" if login_wall else "网页"
 
         title = "未知标题"
         t_m = re.search(r"<title>(.*?)</title>", html, re.I | re.S)
@@ -507,7 +516,7 @@ async def detail(params, context):
                     "vod_play_sources": [
                         {
                             "name": "91Porn",
-                            "episodes": [{"name": "高清", "playId": video_url}],
+                            "episodes": [{"name": ep_name, "playId": video_url}],
                         }
                     ],
                 }
