@@ -1,13 +1,15 @@
 // @name 91porn
-// @version 2.0.1
-// @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
+// @version 2.1.0
+// @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链；extend 填登录 Cookie 可看新视频）
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.js
 
 /**
- * 91porn — OmniBox JS v2.0.1
+ * 91porn — OmniBox JS v2.1.0
  * Python 版在用户 OmniBox 服务端列表一直为空（VM 通），改 Node https 直连，
  * 不依赖 OmniBox.request 抓站。功能与 py v1.0.6 对齐：
  * 域名池并行竞速、好标记优先判定、home 多路径兜底、登录墙标记、标题过滤。
+ * 可选登录：源 extend 填 Cookie 字符串或 {"cookie":"..."}，不填=游客行为原样；
+ * Cookie 只存使用者本地配置，绝不写死进仓库，日志只记 cookie=on/off。
  */
 
 const https = require("https");
@@ -50,6 +52,71 @@ const CLASS_MAP = {
 
 const state = { host: HOSTS[0], checked: false };
 const cookies = {};
+const userCookies = {}; // extend 填的登录 Cookie，优先级最高
+let cookieLogged = false;
+
+function parseCookieString(str) {
+  const out = {};
+  let text = String(str || "").trim();
+  text = text.replace(/^cookie\s*:\s*/i, "").replace(/^["']|["']$/g, "");
+  for (const part of text.split(";")) {
+    const m = part.match(/^\s*([A-Za-z0-9_\-\.]+)\s*=\s*(.*?)\s*$/);
+    if (m && m[2] && !/[\r\n]/.test(m[2])) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+function extractCookieValue(value, depth = 0) {
+  if (value == null || depth > 4) return "";
+  if (typeof value === "object") {
+    for (const key of ["cookie", "Cookie", "91porn_cookie", "91PORN_COOKIE", "extend", "ext"]) {
+      if (value[key] != null) {
+        const found = extractCookieValue(value[key], depth + 1);
+        if (found) return found;
+      }
+    }
+    return "";
+  }
+  const text = String(value).trim();
+  if (!text) return "";
+  if (text.startsWith("{")) {
+    try { return extractCookieValue(JSON.parse(text), depth + 1); } catch (e) { return ""; }
+  }
+  // TVBox ext 常见 base64(JSON)；解出来是 JSON 才采信，避免误吞普通 Cookie
+  if (/^[A-Za-z0-9+/=_\-]+$/.test(text) && text.length >= 8 && !text.includes("=") === false) {
+    try {
+      const decoded = Buffer.from(text, "base64").toString("utf-8").trim();
+      if (decoded.startsWith("{")) return extractCookieValue(JSON.parse(decoded), depth + 1);
+    } catch (e) {}
+  }
+  // 裸 Cookie 字符串：至少一对 k=v
+  if (/[A-Za-z0-9_\-\.]+\s*=/.test(text)) return text;
+  return "";
+}
+
+function applyExtend(params, context) {
+  const candidates = [
+    params && params.extend, params && params.cookie,
+    context && context.extend, context && context.cookie,
+    params && params.ext, context && context.ext,
+  ];
+  for (const cand of candidates) {
+    const raw = extractCookieValue(cand);
+    if (!raw) continue;
+    const parsed = parseCookieString(raw);
+    if (Object.keys(parsed).length) {
+      Object.assign(userCookies, parsed);
+      break;
+    }
+  }
+  return Object.keys(userCookies).length > 0;
+}
+
+async function logCookieState() {
+  if (cookieLogged) return;
+  cookieLogged = true;
+  await log("info", `[91porn][init] cookie=${Object.keys(userCookies).length ? "on" : "off"}`);
+}
 
 async function log(level, msg) {
   try { await OmniBox.log(level, msg); } catch (e) {}
@@ -67,7 +134,8 @@ function captureCookies(headers) {
 function cookieHeader() {
   const jar = Object.assign(
     { language: "cn_CN", over18: "1", CLIPSHARE: "1" },
-    cookies
+    cookies,
+    userCookies
   );
   return Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ");
 }
@@ -367,6 +435,7 @@ function getEvUrl(html, detailUrl, host) {
 }
 
 async function home(params, context) {
+  applyExtend(params, context); await logCookieState();
   const classes = Object.entries(CLASS_MAP).map(([k, v]) => ({ type_id: k, type_name: v }));
   try {
     let lst = [];
@@ -386,6 +455,7 @@ async function home(params, context) {
 }
 
 async function category(params, context) {
+  applyExtend(params, context); await logCookieState();
   const p = params || {};
   const tid = String(p.categoryId || p.tid || p.type_id || "watch");
   const pg = Math.max(1, parseInt(p.page || p.pg || 1, 10) || 1);
@@ -409,6 +479,7 @@ async function category(params, context) {
 }
 
 async function search(params, context) {
+  applyExtend(params, context); await logCookieState();
   const p = params || {};
   const key = String(p.keyword || p.wd || p.key || "").trim();
   const pg = Math.max(1, parseInt(p.page || p.pg || 1, 10) || 1);
@@ -456,6 +527,7 @@ async function resolveDirect(detailUrl) {
 }
 
 async function detail(params, context) {
+  applyExtend(params, context); await logCookieState();
   const p = params || {};
   let vodId = p.videoId || p.id || p.ids || "";
   if (Array.isArray(vodId)) vodId = vodId[0] || "";
@@ -493,12 +565,12 @@ async function detail(params, context) {
       || html.match(/poster=["']([^"']+)["']/i);
     if (pM) pic = absHref(pM[1], host);
 
-    let duration = loginWall && !videoUrl ? "需登录（30天内新视频）" : "未知";
+    let duration = loginWall && !videoUrl ? (Object.keys(userCookies).length ? "需登录（Cookie可能已失效）" : "需登录（30天内新视频）") : "未知";
     const dM = html.match(/\d{2}:\d{2}:\d{2}|\d{2}:\d{2}/);
     if (dM && duration === "未知") duration = dM[0];
 
     await log("info",
-      `[91porn][detail] host=${host} direct=${!!videoUrl} loginWall=${loginWall} directHost=${videoUrl ? hostOf(videoUrl) : "-"}`);
+      `[91porn][detail] host=${host} direct=${!!videoUrl} loginWall=${loginWall} cookie=${Object.keys(userCookies).length ? "on" : "off"} directHost=${videoUrl ? hostOf(videoUrl) : "-"}`);
     return {
       list: [{
         vod_id: vodId,
@@ -516,6 +588,7 @@ async function detail(params, context) {
 }
 
 async function play(params, context) {
+  applyExtend(params, context); await logCookieState();
   const p = params || {};
   let playId = String(p.playId || p.url || p.id || "").trim();
   const flag = String(p.flag || p.source || "小七专线");
@@ -555,5 +628,13 @@ async function play(params, context) {
   return done(playId, 1, "webpage");
 }
 
-module.exports = { home, category, detail, search, play };
+async function init(params, context) {
+  // extend 可为 Cookie 字符串 / {"cookie":"..."} / {"91porn_cookie":"..."}；不填=游客
+  applyExtend(params, context);
+  if (typeof params === "string") applyExtend({ extend: params }, context);
+  await logCookieState();
+  return {};
+}
+
+module.exports = { init, home, category, detail, search, play };
 runner.run(module.exports);
