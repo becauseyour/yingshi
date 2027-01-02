@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 欲火聚合直播
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/欲火聚合直播.py
-# @description 欲火/黄播类成人直播聚合（卡哇伊/咪狐/小七花蝶等），FLV 直链
+# @description 欲火/黄播类成人直播聚合（卡哇伊/咪狐/花蝴蝶等），FLV 直链
 
 import json
 import re
@@ -163,6 +163,7 @@ async def search(params, context):
     base = await _site_base()
     hits = []
     seen = set()
+    # 先匹配平台名
     matched = [x for x in plats if key in x["title"].lower()][:5]
     for plat in matched:
         data = await _get_json(base + "/" + plat["addr"])
@@ -176,6 +177,7 @@ async def search(params, context):
                 break
         if len(hits) >= 40:
             break
+    # 再扫几个热门平台房间名
     if len(hits) < 20:
         for plat in plats[:8]:
             if plat in matched:
@@ -207,6 +209,7 @@ async def detail(params, context):
     pic = ""
     if "@@" in vid:
         plat, play_url = vid.split("@@", 1)
+        # 尝试从平台列表拿同房间队列
         base = await _site_base()
         data = await _get_json(base + "/" + plat.lstrip("/"))
         rooms = data.get("zhubo") or []

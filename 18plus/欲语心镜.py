@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 欲语心镜
-# @version 1.1.1
+# @version 1.1.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/欲语心镜.py
 # @description 欲女心经站源（OmniBox v1.1）：分类/搜索/详情/rawUrl 直链
 
 """
-站点: https://dqhf.ynxj4.monster
+站点: https://rzj.ynxj9.work
 修复: 列表正则配对封面、详情 rawUrl、弱化过度过滤
 """
 
@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from spider_runner import OmniBox, run
 
-DEFAULT_HOST = "https://dqhf.ynxj4.monster"
+DEFAULT_HOST = "https://rzj.ynxj9.work"
 PAGE_SIZE = 20
 UA = (
     "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 "
@@ -242,12 +242,20 @@ async def search(params, context):
         if not keyword:
             return {"list": [], "page": page, "pagecount": page, "limit": PAGE_SIZE, "total": 0}
         await OmniBox.log("info", "[search] %s" % keyword)
-        # 站点搜索表单为 GET /s/<kw>.html，分页 /s/<kw>/page/<n>.html（POST 无结果）
-        if page <= 1:
-            surl = _host + "/s/%s.html" % quote(keyword)
-        else:
-            surl = _host + "/s/%s/page/%d.html" % (quote(keyword), page)
-        html = await _fetch(surl)
+        res = await OmniBox.request(
+            _host + "/s/index.html",
+            {
+                "method": "POST",
+                "headers": {
+                    "User-Agent": UA,
+                    "Referer": DEFAULT_HOST + "/",
+                    "Content-Type": "application/x-www-form-urlencoded",
+                },
+                "body": "wd=%s" % quote(keyword),
+                "timeout": 15,
+            },
+        )
+        html = res.get("body") or ""
         items = _parse_list(html)
         return {
             "page": page,

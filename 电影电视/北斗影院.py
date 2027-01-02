@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 北斗影院
-# @version 1.1.3
+# @version 1.1.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/北斗影院.py
 # @description 北斗影院（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import base64
@@ -500,7 +500,7 @@ class Spider:
             pm = re.search(r'data-original=["\']([^"\']+)["\']', text, re.I) or re.search(r'<img[^>]+src=["\']([^"\']+)["\']', text, re.I)
             if pm and not pm.group(1).strip().startswith(("data:ima"+"ge")):
                 pic = self._fix_url(pm.group(1).strip())
-        play_froms = ["小七专线"]
+        play_froms = ["🦋 北斗专线"]
         play_urls = ["#".join(episodes)]
         if related:
             rel_eps = []
@@ -519,9 +519,9 @@ class Spider:
             ("v"+"od_background"): pic,
             ('v'+'od_banner'): pic,
             ('v'+'od_remarks'): format_remarks("小七影视", ("全" + str(len(episodes)) + "集") if episodes else ""),
-            ("vod"+"_actor"): "小七影视",
+            ("vod"+"_actor"): "🦋 TG群: @tvshare23",
             ('vod'+'_director'): "小七影视",
-            ('vod_cont'+'ent'): self._build_content(desc, title, "影视", "小七专线", detail_path, related_names),
+            ('vod_cont'+'ent'): self._build_content(desc, title, "影视", "🦋 北斗专线", detail_path, related_names),
             ("vod_cla"+"ss"): "影视",
             "style": {"type": "rect", "ratio": 0.67},
             ('vod_'+'play_from'): "$$$".join(play_froms),
@@ -593,7 +593,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.domain,
             rule
         ]

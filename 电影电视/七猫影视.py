@@ -19,16 +19,23 @@ CLASSES = [
     {"type_id": "4", "type_name": "短剧"},
 ]
 
+
 async def _get(url):
     try:
-        res = await OmniBox.request(url, {"method": "GET", "headers": {"User-Agent": UA, "Referer": HOST + "/"}, "timeout": 15})
+        res = await OmniBox.request(url, {
+            "method": "GET",
+            "headers": {"User-Agent": UA, "Referer": HOST + "/"},
+            "timeout": 15,
+        })
         return res.get("body") or ""
     except Exception as e:
         await OmniBox.log("error", f"[七猫] get failed: {e}")
         return ""
 
+
 def _clean(s):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", s or "")).strip()
+
 
 def _extract_list(html):
     videos, seen = [], set()
@@ -59,6 +66,7 @@ def _extract_list(html):
             videos.append({"vod_id": vid, "vod_name": title, "vod_pic": pic, "vod_remarks": note})
     return videos
 
+
 async def home(params, context):
     try:
         html = await _get(HOST + "/")
@@ -66,6 +74,7 @@ async def home(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": CLASSES, "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -80,6 +89,7 @@ async def category(params, context):
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
 
+
 async def search(params, context):
     try:
         p = params or {}
@@ -92,6 +102,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -107,7 +118,7 @@ async def detail(params, context):
             title = _clean(m.group(1))
         if not title:
             m = re.search(r'<title>([^<]+)', detail_html or "")
-            title = _clean(re.sub(r"\s*[-\u2013\u2014].*$", "", m.group(1))) if m else vid
+            title = _clean(re.sub(r"\s*[-–—].*$", "", m.group(1))) if m else vid
         pic = ""
         m = re.search(r'dramaDetail_bookCover[^>]*>\s*<img[^>]*src="([^"]*)"', detail_html or "")
         if m:
@@ -123,10 +134,18 @@ async def detail(params, context):
             eps.append({"name": name, "playId": HOST + href})
         if not eps:
             eps = [{"name": "播放", "playId": f"{HOST}/vodplay/{vid}-1-1.html"}]
-        return {"list": [{"vod_id": vid, "vod_name": title, "vod_pic": pic, "vod_play_sources": [{"name": "七猫", "episodes": eps}]}]}
+        return {
+            "list": [{
+                "vod_id": vid,
+                "vod_name": title,
+                "vod_pic": pic,
+                "vod_play_sources": [{"name": "七猫", "episodes": eps}],
+            }]
+        }
     except Exception as e:
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
+
 
 async def play(params, context):
     try:
@@ -153,6 +172,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

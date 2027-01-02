@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 4K磁力
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/4K磁力.py
 # @description 6v电影/xb6v 磁力站源（OmniBox 适配版）：磁力/网盘直链
 
@@ -201,26 +201,7 @@ async def search(params, context):
                 "submit": "搜索",
             },
         )
-        # 搜索 POST 返回 302 跳转页 (result/?searchid=...), OmniBox 未必跟随, 手动跟
-        if html and "searchid=" in html and not _cards(html):
-            m = re.search(r'href="([^"]*result/\?searchid=\d+[^"]*)"', html, re.I)
-            if m:
-                rurl = m.group(1)
-                if rurl.startswith("result/"):
-                    rurl = HOST + "/e/search/" + rurl
-                elif rurl.startswith("/"):
-                    rurl = HOST + rurl
-                html = await _fetch(rurl) or html
         cards = _cards(html)
-        if not cards:
-            # 搜索结果页: title 属性里嵌 <font color=red>关键词</font>, 需去标签
-            seen = set()
-            for m in re.finditer(r'href="(/[^"]*?/[^"]*?\d+\.html)"[^>]*title="([^"]+)"', html or ""):
-                href = m.group(1)
-                title = re.sub(r"<[^>]+>", "", m.group(2)).strip()
-                if href and title and href not in seen:
-                    seen.add(href)
-                    cards.append({"vod_id": href, "vod_name": title, "vod_pic": "", "vod_remarks": ""})
         if not cards:
             seen = set()
             for m in re.finditer(r'href="(/[^"]*?/[^"]*?\d+\.html)"[^>]*>\s*([^<]{2,60})', html or ""):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
-# @version 1.0.2
-# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
+# @version 1.0.0
+# @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
 import base64
 import gzip
@@ -17,8 +17,8 @@ _TITLE_BLOCKLIST = ("萝莉", "幼女", "幼齒", "幼齿", "小学生", "初中
 _AD_TITLE_KEYWORDS = ("广告", "sponsor", "推广", "赞助")
 
 HOSTS = [
-    "https://sp2026.com/",
     "https://716.sol148.com/",
+    "https://sp2026.com/",
     "https://a.26702.app/",
     "https://91porn.com/",
     "https://a.91kp.net/",
@@ -112,8 +112,7 @@ def _content_ok(text):
     for good in ("view_video.php", "viewkey=", "strencode2", "strencode(", "player_one", "是真的"):
         if good in t:
             return True
-    # 不能只看长度：ev.php 垃圾页 3.3k 也 >3000，会把主机切到坏域名连带搜索全空
-    return False
+    return len(t) > 3000
 
 
 async def _request_once(url, referer="", timeout=12):
@@ -132,11 +131,6 @@ async def _request_once(url, referer="", timeout=12):
             if body[:2] == b"\x1f\x8b":
                 try:
                     body = gzip.decompress(body)
-                except Exception:
-                    pass
-            elif body[:1] == b"\x78":
-                try:
-                    body = zlib.decompress(body)
                 except Exception:
                     pass
             try:
@@ -245,16 +239,7 @@ def _parse_video_items(html_text, host=None):
                 if t_m:
                     title = _clean_text(t_m.group(1))
             if not title:
-                # 2027-01-02 改版：分类页标题在 <div><bdi>标题</bdi></div>，无 video-title/alt
-                t_m = re.search(r"<bdi[^>]*>(.*?)</bdi>", inner, re.I | re.S)
-                if t_m:
-                    title = _clean_text(t_m.group(1))
-            if title:
-                # 字体混淆的私用区字符不可读，去掉后为空则用占位名
-                readable = re.sub(r"[\ue000-\uf8ff]", "", title).strip()
-                title = readable if len(readable) >= 2 else ""
-            if not title:
-                title = "视频 %s" % v_id[:12]
+                continue
             if any(kw in title.lower() for kw in _AD_TITLE_KEYWORDS):
                 continue
             if any(kw in title for kw in _TITLE_BLOCKLIST):
@@ -302,12 +287,8 @@ def _extract_video_url_from_html(html):
     if not html:
         return None
     page_vid = None
-    # 数字 VID 在 <div id=VID>1271751</div> / show_comments2.php?VID=1271751；
-    # id=VID 的 value 是混淆 token，不能拿来匹配 mp4 路径里的数字 id
-    vid_m = (
-        re.search(r'id=["\']VID["\'][^>]*>\s*(\d+)\s*<', html)
-        or re.search(r"show_comments2\.php\?VID=(\d+)", html)
-        or re.search(r"thumb/(\d+)\.(?:jpg|png)", html)
+    vid_m = re.search(r'id=["\']VID["\'][^>]*?value=["\']([a-zA-Z0-9_-]+)["\']', html) or re.search(
+        r'id=["\']VID["\'][^>]*>\s*([a-zA-Z0-9_-]+)', html
     )
     if vid_m:
         page_vid = vid_m.group(1)
@@ -332,13 +313,6 @@ def _extract_video_url_from_html(html):
         src_m = re.search(r"src=['\"]([^'\"]+)['\"]", decoded, re.I)
         if src_m and _is_video_format(src_m.group(1)):
             return src_m.group(1).replace("&amp;", "&").strip()
-
-    # 非注释的 <source src> 直出（注释里的旧线路域名多已失效，剔除）
-    no_comment = re.sub(r"<!--.*?-->", "", html, flags=re.S)
-    for src_m in re.finditer(r"<source[^>]+src=['\"]([^'\"]+)['\"]", no_comment, re.I):
-        cand = src_m.group(1).replace("&amp;", "&").strip()
-        if _is_video_format(cand):
-            return cand
 
     ad_keywords = [
         "ad-i18n-dsp",
@@ -374,14 +348,19 @@ def _extract_video_url_from_html(html):
     return None
 
 
-
-
-def _is_login_gated(html):
-    # 站点明示：最新视频仅限登录用户观看，游客可以观看 30 天前的视频。
-    # 命中时详情页不下发 player/strencode2，换域名/UA/游客 cookie 都一样（2027-01-02 实测）。
-    if not html:
-        return False
-    return "仅限登录用户观看" in html or "logged-in members only" in html
+def _get_ev_url(html, detail_url, host):
+    m = re.search(r"<textarea[^>]*>\s*(https?://[^<]+/ev\.php\?VID=[^<\s]+)", html, re.I)
+    if m:
+        return m.group(1).strip()
+    matches = re.findall(r'(https?://[^"\'\s<>]+/ev\.php\?VID=[a-zA-Z0-9_-]+)', html, re.I)
+    if matches:
+        return matches[0]
+    vid_m = re.search(r"VID=([a-zA-Z0-9_-]+)", html) or re.search(
+        r"viewkey=([a-zA-Z0-9]+)", detail_url or ""
+    )
+    if vid_m:
+        return host.rstrip("/") + "/ev.php?VID=" + vid_m.group(1)
+    return None
 
 
 async def home(params, context):
@@ -437,39 +416,37 @@ async def search(params, context):
 
 
 async def detail(params, context):
-    raw_id = params.get("videoId") or params.get("id") or params.get("ids") or ""
-    if isinstance(raw_id, list):
-        raw_id = raw_id[0] if raw_id else ""
-    vod_id = str(raw_id).strip()
+    vod_id = str(params.get("videoId") or params.get("id") or params.get("ids") or "").strip()
     if not vod_id:
         return {"list": []}
+    if isinstance(params.get("videoId") or params.get("id"), list):
+        vod_id = str((params.get("videoId") or params.get("id"))[0])
     detail_url = vod_id if vod_id.startswith("http") else _abs_href(vod_id)
     try:
         code, html = await _fetch(detail_url, referer=_state["host"])
         video_url = _extract_video_url_from_html(html)
 
-        gated = _is_login_gated(html)
-        if not video_url and not gated:
-            # ev.php 拼凑地址现已 404（2027-01-02 实测数字 VID/viewkey 均 404），
-            # 只在页面真给出 textarea 嵌入地址时试一次当前域名，不再全域名池盲试拖慢详情
-            ev_m = re.search(r"<textarea[^>]*>\s*(https?://[^<]+/ev\.php\?VID=[^<\s]+)", html, re.I)
-            if ev_m:
+        if not video_url:
+            candidates = []
+            ev_url = _get_ev_url(html, detail_url, _state["host"])
+            if ev_url:
+                candidates.append(ev_url)
+            if vid_m := re.search(r"VID=([a-zA-Z0-9_-]+)", html):
+                rebuilt = _state["host"].rstrip("/") + "/ev.php?VID=" + vid_m.group(1)
+                if rebuilt not in candidates:
+                    candidates.append(rebuilt)
+            for cand in candidates:
                 try:
-                    code, ev_html = await _request_once(
-                        ev_m.group(1).strip(), referer=detail_url, timeout=10
-                    )
-                    if code == 200:
-                        video_url = _extract_video_url_from_html(ev_html)
+                    code, ev_html = await _fetch(cand, referer=_state["host"], timeout=10)
+                    found = _extract_video_url_from_html(ev_html)
+                    if found:
+                        video_url = found
+                        break
                 except Exception:
-                    pass
+                    continue
 
         if not video_url:
             video_url = detail_url
-            await OmniBox.log(
-                "warn",
-                "[91porn][detail] 无直链 login_gated=%s len=%s url=%s"
-                % (gated, len(html or ""), detail_url[:100]),
-            )
 
         title = "未知标题"
         t_m = re.search(r"<title>(.*?)</title>", html, re.I | re.S)
@@ -508,14 +485,7 @@ async def detail(params, context):
                     "vod_play_sources": [
                         {
                             "name": "91Porn",
-                            "episodes": [
-                                {
-                                    "name": "网页（需登录）"
-                                    if video_url == detail_url and gated
-                                    else "高清",
-                                    "playId": video_url,
-                                }
-                            ],
+                            "episodes": [{"name": "高清", "playId": video_url}],
                         }
                     ],
                 }
@@ -540,15 +510,9 @@ async def play(params, context):
         video_url = _extract_video_url_from_html(html)
         if video_url and _is_video_format(video_url):
             return {"urls": [{"name": "高清", "url": video_url}], "parse": 0, "header": headers}
-        await OmniBox.log(
-            "warn",
-            "[91porn][play] 无直链网页兜底 login_gated=%s len=%s url=%s"
-            % (_is_login_gated(html), len(html or ""), play_id[:100]),
-        )
-    except Exception as e:
-        await OmniBox.log("warn", "[91porn][play] 解析异常 %s url=%s" % (e, play_id[:100]))
+    except Exception:
+        pass
     return {"urls": [{"name": "网页", "url": play_id}], "parse": 1, "header": headers}
 
 
-if __name__ == "__main__":
-    run({"home": home, "category": category, "detail": detail, "search": search, "play": play})
+run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

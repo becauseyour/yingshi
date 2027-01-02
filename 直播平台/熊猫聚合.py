@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫聚合
-# @version 1.3.1
+# @version 1.3.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/熊猫聚合.py
 # @description PandaLive 聚合源：代理+直链；播放时按 uid 刷新 m3u8
 
 """
-熊猫聚合 — OmniBox v1.3.1
+熊猫聚合 — OmniBox v1.3.0
 
-来源脚本: T3 Spider 适配
+来源脚本: TG @tvshare23 类 T3 Spider 适配
 数据: https://5721004.xyz/player/list.m3u + list.json
 播放: 代理拼接 m3u8（CDN 直连常 403）
 说明: 与「熊猫直播」官方源互不影响，本源只含 M3U 有流的房间

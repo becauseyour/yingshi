@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 小七影视
-# @version 1.0.2
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/小七影视.py
 # @description 影视 App 接口聚合（原名未确认，暂用小七影视）（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -43,8 +43,6 @@ except Exception:
     # OmniBox 环境可能无 requests，用 urllib 垫片（Session/get/post/text/json/status_code）
     import urllib.request as _urlreq
     import urllib.error as _urlerr
-    import gzip as _gzip
-    import zlib as _zlib
     class _Resp:
         def __init__(self, status, body, headers=None):
             self.status_code = status
@@ -56,26 +54,6 @@ except Exception:
             return self.content.decode(self.encoding or "utf-8", "ignore")
         def json(self):
             return json.loads(self.text)
-    def _maybe_decompress(body, headers):
-        # 服务端/中间代理可能无视 identity 仍返回 gzip/deflate，垫片必须解压（同 ASMR吧 v1.0.3）
-        if not body:
-            return body
-        try:
-            enc = ""
-            try:
-                enc = (headers.get("Content-Encoding") or headers.get("content-encoding") or "").lower()
-            except Exception:
-                pass
-            if "gzip" in enc or body[:2] == b"\x1f\x8b":
-                return _gzip.decompress(body)
-            if "deflate" in enc:
-                try:
-                    return _zlib.decompress(body)
-                except Exception:
-                    return _zlib.decompress(body, -_zlib.MAX_WBITS)
-        except Exception:
-            pass
-        return body
     def _do(method, url, headers=None, data=None, timeout=15, **kw):
         if isinstance(timeout, (tuple, list)):
             timeout = timeout[-1]
@@ -93,9 +71,9 @@ except Exception:
         req = _urlreq.Request(url, data=body, headers=hdrs, method=method)
         try:
             with _urlreq.urlopen(req, timeout=timeout) as r:
-                return _Resp(r.status, _maybe_decompress(r.read(), r.headers), dict(r.headers))
+                return _Resp(r.status, r.read(), dict(r.headers))
         except _urlerr.HTTPError as e:
-            return _Resp(e.code, _maybe_decompress(e.read(), e.headers), dict(e.headers or {}))
+            return _Resp(e.code, e.read(), dict(e.headers or {}))
     class _Session:
         def __init__(self):
             self.headers = {}
@@ -114,8 +92,6 @@ except Exception:
         def post(url, data=None, headers=None, timeout=15, **kw):
             return _do("POST", url, headers, data=data, timeout=timeout, **kw)
     requests = _RequestsShim()
-if _rq is None:
-    _rq = requests
 
 
 APP_HOST = 'http://23.224.111.70:7788'

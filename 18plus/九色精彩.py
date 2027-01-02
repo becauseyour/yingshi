@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 九色精彩
-# @version 2.0.2
+# @version 2.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/九色精彩.py
-# @description 九色/jiuse 站源（OmniBox 适配版 v2）：新站结构，详情移动 UA 绕 CF 桌面挑战 + embed 兜底，mp4 直链
+# @description 九色/jiuse 站源（OmniBox 适配版 v2）：新站结构，HTML 直出 + mp4 直链
 
 """
 九色精彩 — OmniBox 适配版 v2.0.0
@@ -12,15 +12,10 @@
   列表: /videos、/videos/categories/{slug}、/videos/categories/{slug}/{page}
   详情: /videos/view/{id}/{slug}/  ->  <video data-src="...mp4">
   搜索: /videos/search?keywords=
-主域: https://jiuse.vip （会 301 到轮换子域）
-2027-01-02 实测: 详情页桌面 UA 被 CF 403 challenge（Just a moment），
-移动 UA（Android/iPhone）200 直出 data-src；/videos/embed/{id}/{slug}/
-桌面/移动 UA 均 200 带 data-src，作为第二兜底。列表/搜索桌面 UA 正常。
+主域: https://jiuse.vip （会 302 到子域）
 """
 
-import gzip
 import re
-import zlib
 from urllib.parse import quote, urljoin, urlparse
 
 from spider_runner import OmniBox, run
@@ -29,11 +24,6 @@ HOST = "https://jiuse.vip"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-)
-# 详情页桌面 UA 被 CF challenge，移动 UA 可直出（2027-01-02 实测）
-UA_MOBILE = (
-    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 )
 
 CLASSES = [
@@ -78,28 +68,7 @@ def _unescape(s):
         return s or ""
 
 
-def _is_cf_challenge(html):
-    low = (html or "").lower()
-    return "just a moment" in low or "challenge-platform" in low or "cf-mitigated" in low
-
-
-def _decode_body(body):
-    if isinstance(body, bytes):
-        if body[:2] == b"\x1f\x8b":
-            try:
-                body = gzip.decompress(body)
-            except Exception:
-                pass
-        elif body[:1] == b"\x78":
-            try:
-                body = zlib.decompress(body)
-            except Exception:
-                pass
-        return body.decode("utf-8", errors="replace")
-    return str(body or "")
-
-
-async def _get(path, timeout=15, ua=None):
+async def _get(path, timeout=15):
     global _host
     url = path if path.startswith("http") else (_host.rstrip("/") + path)
     res = await OmniBox.request(
@@ -107,20 +76,15 @@ async def _get(path, timeout=15, ua=None):
         {
             "method": "GET",
             "headers": {
-                "User-Agent": ua or UA,
-                "Referer": _host.rstrip("/") + "/videos",
+                "User-Agent": UA,
+                "Referer": _host.rstrip("/") + "/",
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
                 "Accept-Language": "zh-CN,zh;q=0.9",
             },
             "timeout": timeout,
         },
     )
-    body = _decode_body(res.get("body"))
-    status = int(res.get("statusCode") or 0)
-    if status and status != 200:
-        await OmniBox.log(
-            "warn", "[jiuse][get] status=%s len=%s url=%s" % (status, len(body), url[:100])
-        )
+    body = res.get("body") or ""
     final = (res.get("url") or url).rstrip("/")
     if "jiuse" in final:
         try:
@@ -130,46 +94,6 @@ async def _get(path, timeout=15, ua=None):
         except Exception:
             pass
     return body
-
-
-def _extract_play_url(html):
-    if not html or _is_cf_challenge(html):
-        return ""
-    m = re.search(r'data-src="(https?://[^"]+)"', html)
-    if m:
-        return m.group(1).replace("&amp;", "&")
-    m = re.search(r'(https?://[^"\'\s<>]+\.(?:mp4|m3u8)[^"\'\s<>]*)', html, re.I)
-    if m:
-        return m.group(1).replace("&amp;", "&")
-    return ""
-
-
-async def _fetch_detail_html(path):
-    """详情取页：移动 UA view 页 -> embed 页（移动）-> embed 页（桌面）。
-    返回 (html, play_url)。"""
-    html = await _get(path, ua=UA_MOBILE)
-    play = _extract_play_url(html)
-    if play:
-        return html, play
-    await OmniBox.log(
-        "warn",
-        "[jiuse][detail] view 无直链 cf=%s len=%s path=%s"
-        % (_is_cf_challenge(html), len(html or ""), str(path)[:100]),
-    )
-    embed_path = str(path).replace("/videos/view/", "/videos/embed/")
-    if embed_path != str(path):
-        for ua in (UA_MOBILE, UA):
-            ehtml = await _get(embed_path, ua=ua)
-            play = _extract_play_url(ehtml)
-            if play:
-                # embed 页无标题/封面，标题仍用 view 页（若 view 是 CF 页则由调用方兜底）
-                return (html if html and not _is_cf_challenge(html) else ehtml), play
-            await OmniBox.log(
-                "warn",
-                "[jiuse][detail] embed 无直链 cf=%s len=%s path=%s"
-                % (_is_cf_challenge(ehtml), len(ehtml or ""), embed_path[:100]),
-            )
-    return html, ""
 
 
 def _abs(u):
@@ -260,19 +184,19 @@ def _pagecount_from(html, current, base_slug):
 
 async def home(params, context):
     try:
-        await OmniBox.log("info", f"[jiuse][home] from={(context or {}).get('from', 'web')}")
+        await OmniBox.log("info", f"[home] from={(context or {}).get('from', 'web')}")
         html = await _get("/videos")
         return {"class": CLASSES, "list": _parse_list(html), "filters": {}}
     except Exception as e:
-        await OmniBox.log("error", f"[jiuse][home] 失败: {e}")
+        await OmniBox.log("error", f"[home] 失败: {e}")
         return {"class": CLASSES, "list": [], "filters": {}}
 
 
 async def category(params, context):
     try:
-        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or "top-rated").strip()
-        page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
-        await OmniBox.log("info", f"[jiuse][category] categoryId={tid}, page={page}")
+        tid = str((params or {}).get("categoryId") or "top-rated").strip()
+        page = _to_int((params or {}).get("page"), 1) or 1
+        await OmniBox.log("info", f"[category] categoryId={tid}, page={page}")
 
         if tid == "top-rated":
             path = "/videos" if page <= 1 else f"/videos/top-rated/{page}"
@@ -296,19 +220,16 @@ async def category(params, context):
             "total": max(pagecount, page) * 24,
         }
     except Exception as e:
-        await OmniBox.log("error", f"[jiuse][category] 失败: {e}")
+        await OmniBox.log("error", f"[category] 失败: {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 24}
 
 
 async def detail(params, context):
     try:
-        raw_id = (params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("ids") or ""
-        if isinstance(raw_id, list):
-            raw_id = raw_id[0] if raw_id else ""
-        vod_id = str(raw_id).strip()
+        vod_id = str((params or {}).get("videoId") or "").strip()
         if not vod_id:
             return {"list": []}
-        await OmniBox.log("info", f"[jiuse][detail] videoId={vod_id}")
+        await OmniBox.log("info", f"[detail] videoId={vod_id}")
 
         if vod_id.startswith("http"):
             path = vod_id
@@ -319,7 +240,7 @@ async def detail(params, context):
         else:
             path = "/" + vod_id.lstrip("/")
 
-        html, play = await _fetch_detail_html(path)
+        html = await _get(path)
         if not html:
             return {"list": []}
 
@@ -348,6 +269,19 @@ async def detail(params, context):
             if m:
                 pic = m.group(1)
 
+        play = ""
+        m = re.search(r'data-src="(https?://[^"]+)"', html or "")
+        if m:
+            play = m.group(1).replace("&amp;", "&")
+        if not play:
+            m = re.search(
+                r'(https?://[^"\'\s<>]+\.(?:mp4|m3u8)[^"\'\s<>]*)',
+                html or "",
+                re.I,
+            )
+            if m:
+                play = m.group(1).replace("&amp;", "&")
+
         vod = {
             "vod_id": vod_id,
             "vod_name": name,
@@ -364,17 +298,17 @@ async def detail(params, context):
             ]
         return {"list": [vod]}
     except Exception as e:
-        await OmniBox.log("error", f"[jiuse][detail] 失败: {e}")
+        await OmniBox.log("error", f"[detail] 失败: {e}")
         return {"list": []}
 
 
 async def search(params, context):
     try:
-        key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
-        page = _to_int((params or {}).get("page") or (params or {}).get("pg"), 1) or 1
+        key = str((params or {}).get("keyword") or (params or {}).get("wd") or "").strip()
+        page = _to_int((params or {}).get("page"), 1) or 1
         if not key:
             return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 24}
-        await OmniBox.log("info", f"[jiuse][search] keyword={key}, page={page}")
+        await OmniBox.log("info", f"[search] keyword={key}, page={page}")
         q = quote(key)
         path = f"/videos/search?keywords={q}"
         if page > 1:
@@ -389,47 +323,47 @@ async def search(params, context):
             "total": len(videos),
         }
     except Exception as e:
-        await OmniBox.log("error", f"[jiuse][search] 失败: {e}")
+        await OmniBox.log("error", f"[search] 失败: {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 24}
 
 
 async def play(params, context):
     try:
-        raw = str((params or {}).get("playId") or (params or {}).get("url") or (params or {}).get("id") or "").strip()
+        raw = str((params or {}).get("playId") or "").strip()
         flag = str((params or {}).get("flag") or "play")
         if not raw:
             raise ValueError("playId 为空")
-        await OmniBox.log("info", f"[jiuse][play] playId={raw[:100]}")
+        await OmniBox.log("info", f"[play] playId={raw[:100]}")
 
         url = raw.replace("&amp;", "&")
         if any(x in url.lower() for x in (".mp4", ".m3u8", ".flv")):
             pass
+        elif url.startswith("http") and "/videos/view/" in url:
+            html = await _get(url)
+            m = re.search(r'data-src="(https?://[^"]+)"', html or "")
+            url = m.group(1).replace("&amp;", "&") if m else ""
+        elif url.startswith("/"):
+            html = await _get(url)
+            m = re.search(r'data-src="(https?://[^"]+)"', html or "")
+            url = m.group(1).replace("&amp;", "&") if m else ""
         else:
-            if url.startswith("http") and "/videos/view/" in url:
-                path = url
-            elif url.startswith("/"):
-                path = url
-            elif "/videos/view/" in url:
-                path = "/" + url.lstrip("/")
-            else:
-                path = f"/videos/view/{url}/"
-            _html, found = await _fetch_detail_html(path)
-            url = found
+            html = await _get(f"/videos/view/{url}/")
+            m = re.search(r'data-src="(https?://[^"]+)"', html or "")
+            url = m.group(1).replace("&amp;", "&") if m else ""
 
         headers = {
-            "User-Agent": UA_MOBILE,
+            "User-Agent": UA,
             "Referer": _host.rstrip("/") + "/",
         }
-        if url and any(x in url.lower() for x in (".m3u8", ".mp4")):
-            return {"urls": [{"name": "播放", "url": url}], "flag": flag,
-                    "header": headers, "parse": 0}
-        # 详情页被 CF 403 时直链取不到，透传网页让客户端解析，别返回空
-        page = raw if raw.startswith("http") else _host.rstrip("/") + "/" + raw.lstrip("/")
-        await OmniBox.log("warn", "[jiuse] play 直链为空，网页兜底 %s" % page[:100])
-        return {"urls": [{"name": "播放", "url": page}], "flag": flag,
-                "header": headers, "parse": 1}
+        parse = 0 if url and any(x in url.lower() for x in (".m3u8", ".mp4")) else 1
+        return {
+            "urls": [{"name": "播放", "url": url}] if url else [],
+            "flag": flag,
+            "header": headers,
+            "parse": parse,
+        }
     except Exception as e:
-        await OmniBox.log("error", f"[jiuse][play] 失败: {e}")
+        await OmniBox.log("error", f"[play] 失败: {e}")
         return {
             "urls": [],
             "flag": (params or {}).get("flag", "play"),

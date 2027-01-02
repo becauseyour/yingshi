@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 成人B站
-# @version 1.0.5
+# @version 1.0.4
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E6%88%90%E4%BA%BAB%E7%AB%99.py
 # @description 成人B站（MacCMS API，OmniBox）
 
@@ -24,7 +24,7 @@ CLASSES = [
     {"type_id": "35", "type_name": "制服诱惑"},
     {"type_id": "8", "type_name": "乱伦毁三观"},
     {"type_id": "9", "type_name": "主播女网红"},
-    {"type_id": "21", "type_name": "清纯制服"},  # 2027-01-02 巡检：含糊名改中性名保留
+    {"type_id": "21", "type_name": "淫乱学生妹"},
     {"type_id": "3", "type_name": "欧美精品"},
     {"type_id": "13", "type_name": "高清无码"},
     {"type_id": "14", "type_name": "中文字幕"},
@@ -37,6 +37,7 @@ CLASSES = [
     {"type_id": "37", "type_name": "东京热"},
     {"type_id": "38", "type_name": "一本道"},
 ]
+
 
 async def _get_json(url):
     try:
@@ -61,6 +62,7 @@ async def _get_json(url):
         await OmniBox.log("error", f"[成人B站] request failed: {e}")
         return {}
 
+
 def _item(v, cat_name=""):
     vid = str(v.get("vod_id") or "")
     name = (v.get("vod_name") or "").strip()
@@ -68,16 +70,25 @@ def _item(v, cat_name=""):
     remarks = (v.get("vod_remarks") or v.get("type_name") or "").strip()
     if cat_name:
         remarks = f"[{cat_name}] {remarks}".strip()
-    return {"vod_id": vid, "vod_name": name, "vod_pic": pic, "vod_remarks": remarks}
+    return {
+        "vod_id": vid,
+        "vod_name": name,
+        "vod_pic": pic,
+        "vod_remarks": remarks,
+    }
+
 
 async def home(params, context):
     try:
         await OmniBox.log("info", "[home] start")
+        # 首页拉推荐（最新）+ 前几个分类混合
         list_ = []
+        # 先拉最新
         data = await _get_json(f"{API}/?ac=videolist&pg=1")
         for x in (data.get("list") or [])[:12]:
             if x.get("vod_id"):
                 list_.append(_item(x, "最新"))
+        # 再拉几个分类
         for c in CLASSES[:4]:
             data = await _get_json(f"{API}/?ac=videolist&t={c['type_id']}&pg=1")
             for x in (data.get("list") or [])[:6]:
@@ -88,6 +99,7 @@ async def home(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": CLASSES, "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -106,6 +118,7 @@ async def category(params, context):
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
 
+
 async def search(params, context):
     try:
         p = params or {}
@@ -122,6 +135,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -148,10 +162,20 @@ async def detail(params, context):
                     sources.append({"name": "线路", "episodes": eps})
         if not sources:
             sources = [{"name": "默认", "episodes": [{"name": "播放", "playId": ""}]}]
-        return {"list": [{"vod_id": vid, "vod_name": v.get("vod_name") or vid, "vod_pic": v.get("vod_pic") or "", "vod_content": v.get("vod_content") or "", "vod_remarks": v.get("vod_remarks") or v.get("type_name") or "", "vod_play_sources": sources}]}
+        return {
+            "list": [{
+                "vod_id": vid,
+                "vod_name": v.get("vod_name") or vid,
+                "vod_pic": v.get("vod_pic") or "",
+                "vod_content": v.get("vod_content") or "",
+                "vod_remarks": v.get("vod_remarks") or v.get("type_name") or "",
+                "vod_play_sources": sources,
+            }]
+        }
     except Exception as e:
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
+
 
 async def play(params, context):
     try:
@@ -166,6 +190,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

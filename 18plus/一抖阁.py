@@ -13,6 +13,7 @@ HOST = "https://yidouge.vip"
 UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
 CATS = [
+    # v1
     {"type_id": HOST + "/v1/%E5%9B%BD%E4%BA%A7/", "type_name": "国产"},
     {"type_id": HOST + "/v1/%E6%97%A5%E9%9F%A9/", "type_name": "日韩"},
     {"type_id": HOST + "/v1/%E6%AC%A7%E7%BE%8E/", "type_name": "欧美"},
@@ -22,6 +23,7 @@ CATS = [
     {"type_id": HOST + "/v1/91%E5%A4%A7%E7%A5%9E/", "type_name": "91大神"},
     {"type_id": HOST + "/v1/%E5%9B%BD%E4%BA%A7%E8%AE%A2%E9%98%85%E5%8D%9A%E4%B8%BB/", "type_name": "国产订阅博主"},
     {"type_id": HOST + "/v1/%E6%AC%A7%E7%BE%8E%E8%AE%A2%E9%98%85%E5%8D%9A%E4%B8%BB/", "type_name": "欧美订阅博主"},
+    # v2
     {"type_id": HOST + "/v2/ai%E7%9F%AD%E5%89%A7/", "type_name": "AI短剧"},
     {"type_id": HOST + "/v2/%E7%BB%BF%E5%B8%BDntr/", "type_name": "伦理绿帽NTR"},
     {"type_id": HOST + "/v2/%E9%83%BD%E5%B8%82/", "type_name": "都市"},
@@ -36,6 +38,7 @@ CATS = [
     {"type_id": HOST + "/v2/%E9%87%8D%E7%94%9F/", "type_name": "重生"},
 ]
 
+
 async def _get(url):
     try:
         res = await OmniBox.request(url, {
@@ -48,30 +51,42 @@ async def _get(url):
         await OmniBox.log("error", f"[一抖阁] get failed: {e}")
         return ""
 
+
 def _clean(s):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", s or ""))).strip()
+
 
 def _href(h):
     return urljoin(HOST, html.unescape(h or "").replace("\\/", "/"))
 
+
 def _items(text):
     out, seen = [], set()
-    for m in re.finditer(r'href="(https://yidouge\.vip/video/[^"]+)"[^>]*>(.*?)</a>', text or "", re.I | re.S):
-        u = m.group(1)
+    blocks = re.findall(r'<article[^>]+class=["\'][^"\']*video-card[^"\']*["\'].*?</article>', text or "", re.I | re.S)
+    for b in blocks:
+        hm = re.search(r'<a[^>]+href=["\']([^"\']*(?:/video/|/creator/)[^"\']*)["\']', b, re.I)
+        if not hm:
+            continue
+        u = _href(hm.group(1))
         if u in seen:
             continue
-        title = _clean(m.group(2))
+        title = ""
+        z = re.search(r'class=["\'][^"\']*(?:video-card__title|ydg-author-collection-title)[^"\']*["\'][^>]*>(.*?)</', b, re.I | re.S)
+        if z:
+            title = _clean(z.group(1))
         if not title:
-            title = unquote(u.rstrip("/").split("/")[-1])
-        lo = max(0, m.start() - 500)
-        seg = (text or "")[lo:m.end() + 200]
+            z = re.search(r'<img[^>]+alt=["\']([^"\']+)', b, re.I)
+            title = _clean(z.group(1)) if z else unquote(u.rstrip("/").split("/")[-1])
         pic = ""
-        pm = re.search(r'<img[^>]+(?:data-src|src)=["\']([^"\']+)', seg, re.I)
-        if pm:
-            pic = _href(pm.group(1))
-        out.append({"vod_id": u, "vod_name": title, "vod_pic": pic, "vod_remarks": ""})
+        m = re.search(r'(?:data-src|data-lazy-src|src)=["\']([^"\']+)', b, re.I)
+        if m:
+            pic = _href(m.group(1))
+        rm = re.search(r'class=["\'][^"\']*video-card__duration[^"\']*["\'][^>]*>(.*?)</', b, re.I | re.S)
+        remark = _clean(rm.group(1)) if rm else ""
+        out.append({"vod_id": u, "vod_name": title, "vod_pic": pic, "vod_remarks": remark})
         seen.add(u)
     return out
+
 
 async def home(params, context):
     try:
@@ -80,6 +95,7 @@ async def home(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": CATS, "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -97,6 +113,7 @@ async def category(params, context):
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
 
+
 async def search(params, context):
     try:
         p = params or {}
@@ -113,6 +130,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -132,10 +150,19 @@ async def detail(params, context):
         pm = re.search(r'data-video-poster=["\']([^"\']+)', html_text, re.I)
         if pm:
             pic = _href(pm.group(1))
-        return {"list": [{"vod_id": u, "vod_name": title, "vod_pic": pic, "vod_remarks": "", "vod_play_sources": [{"name": "一抖阁", "episodes": [{"name": "正片", "playId": u}]}]}]}
+        return {
+            "list": [{
+                "vod_id": u,
+                "vod_name": title,
+                "vod_pic": pic,
+                "vod_remarks": "",
+                "vod_play_sources": [{"name": "一抖阁", "episodes": [{"name": "正片", "playId": u}]}],
+            }]
+        }
     except Exception as e:
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
+
 
 async def play(params, context):
     try:
@@ -161,6 +188,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

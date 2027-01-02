@@ -1,12 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 金莲AV
-# @version 1.2.1
+# @version 1.2.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/金莲AV.py
 # @dependencies cryptography,pycryptodome
 # @description 金莲AV站源（OmniBox）：AES 解密 API、分类/搜索/直链播放
 
 import json
-import re
 import base64
 from urllib.parse import quote, urljoin
 
@@ -123,24 +122,6 @@ def _map_list(items):
     return out
 
 
-def _parse_episodes(play):
-    """play_url 形如 http://localhost:8080/第01集$url#第02集$url, 或单条直链。"""
-    s = re.sub(r"^https?://localhost(?::\d+)?/", "", (play or "").strip())
-    eps = []
-    for seg in s.split("#"):
-        seg = seg.strip()
-        if not seg:
-            continue
-        if "$" in seg:
-            name, url = seg.split("$", 1)
-        else:
-            name, url = "正片", seg
-        url = url.strip()
-        if url.startswith("http"):
-            eps.append({"name": name.strip() or "正片", "playId": url})
-    return eps
-
-
 async def home(params, context):
     try:
         await OmniBox.log("info", "[home] crypto=%s/%s" % (_HAS_CRYPTOGRAPHY, _HAS_PYCRYPTODOME))
@@ -170,7 +151,7 @@ async def home(params, context):
 
 async def category(params, context):
     try:
-        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or "")
+        tid = str((params or {}).get("categoryId") or "")
         page = _to_int((params or {}).get("page"), 1) or 1
         if tid in _SKIP_CATS:
             return {"list": [], "page": page, "pagecount": 1, "limit": 0, "total": 0}
@@ -193,7 +174,7 @@ async def category(params, context):
 
 async def detail(params, context):
     try:
-        vod_id = str((params or {}).get("videoId") or (params or {}).get("id") or "")
+        vod_id = str((params or {}).get("videoId") or "")
         if not vod_id:
             return {"list": []}
         await OmniBox.log("info", "[detail] id=%s" % vod_id)
@@ -215,9 +196,8 @@ async def detail(params, context):
             "vod_pic": pic,
             "vod_content": name,
         }
-        episodes = _parse_episodes(play)
-        if episodes:
-            vod["vod_play_sources"] = [{"name": "线路1", "episodes": episodes}]
+        if play:
+            vod["vod_play_sources"] = [{"name": "线路1", "episodes": [{"name": "正片", "playId": play}]}]
         else:
             vod["vod_play_sources"] = [{"name": "线路1", "episodes": [{"name": "正片", "playId": vod_id}]}]
         return {"list": [vod]}
@@ -269,11 +249,7 @@ async def _resolve_m3u8(url):
 
 async def play(params, context):
     try:
-        raw = str((params or {}).get("playId") or (params or {}).get("url") or "").strip()
-        if "$" in raw or "#" in raw:
-            eps = _parse_episodes(raw)
-            if eps:
-                raw = eps[0]["playId"]
+        raw = str((params or {}).get("playId") or "").strip()
         flag = str((params or {}).get("flag") or "play")
         if not raw:
             raise ValueError("playId 为空")

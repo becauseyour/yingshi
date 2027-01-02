@@ -60,6 +60,7 @@ def _items_from_map(data):
             "vod_remarks": "直播",
             "_real": real,
         })
+    # newer ts first if present
     def key(it):
         ent = (data or {}).get(it["vod_id"]) or {}
         try:
@@ -149,6 +150,7 @@ async def play(params, context):
     headers = {"User-Agent": UA}
     if pid.startswith("http"):
         return {"urls": [{"name": "play", "url": pid}], "parse": 0, "header": headers}
+    # map room id -> real if needed
     if pid.isdigit():
         data = await _load_map()
         ent = data.get(pid) if isinstance(data, dict) else None

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 茶杯狐
-# @version 1.0.2
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/%E8%8C%B6%E6%9D%AF%E7%8B%90.py
 # @description 茶杯狐（OmniBox）
 
@@ -9,7 +9,7 @@ from urllib.parse import quote
 from spider_runner import OmniBox, run
 
 HOST = "https://citapa.com"
-UA = "Mozilla/5.0 (Linux; Android 11; SAMSUNG SM-G973U) AppleWebKit/537.36"
+UA = "Mozilla/5.0 (Linux; Android 11; SAMSUNG SM-G973U) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/87.0.0.4280.141 Mobile Safari/537.36"
 
 CLASSES = [
     {"type_id": "1", "type_name": "电影"},
@@ -17,6 +17,7 @@ CLASSES = [
     {"type_id": "3", "type_name": "综艺"},
     {"type_id": "4", "type_name": "动漫"},
 ]
+
 
 async def _get(url):
     try:
@@ -30,8 +31,10 @@ async def _get(url):
         await OmniBox.log("error", f"[茶杯狐] get failed: {e}")
         return ""
 
+
 def _clean(s):
     return re.sub(r"\s+", " ", re.sub(r"<.*?>", "", s or "")).strip()
+
 
 def _fix(url):
     if not url:
@@ -42,10 +45,10 @@ def _fix(url):
         return HOST + url
     return url
 
+
 def _parse_list(html):
     res, seen = [], set()
-    # 搜索页条目是 module-search-item, 列表页是 module-item
-    for m in re.finditer(r'<div class="module-(?:search-)?item">([\s\S]*?)(?=<div class="module-(?:search-)?item">|$)', html or "", re.S):
+    for m in re.finditer(r'<div class="module-item">([\s\S]*?)</div>\s*</div>', html or "", re.S):
         item = m.group(1)
         href_m = re.search(r'href=["\']/movie/index(\d+)\.html["\']', item)
         if not href_m:
@@ -54,10 +57,7 @@ def _parse_list(html):
         if vid in seen:
             continue
         seen.add(vid)
-        name = ""
-        am = re.search(r'alt=["\']([^"\']+)', item)
-        if am:
-            name = _clean(am.group(1))
+        name = _clean(re.search(r'alt=["\']([^"\']+)', item).group(1) if re.search(r'alt=["\']([^"\']+)', item) else "")
         if not name:
             tm = re.search(r'title=["\']([^"\']+)', item)
             name = _clean(tm.group(1)) if tm else ""
@@ -73,6 +73,7 @@ def _parse_list(html):
             res.append({"vod_id": vid, "vod_name": name, "vod_pic": pic, "vod_remarks": remarks})
     return res
 
+
 async def home(params, context):
     try:
         html = await _get(HOST + "/")
@@ -80,6 +81,7 @@ async def home(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": CLASSES, "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -94,6 +96,7 @@ async def category(params, context):
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
 
+
 async def search(params, context):
     try:
         p = params or {}
@@ -107,6 +110,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -127,6 +131,7 @@ async def detail(params, context):
         m = re.search(r'<meta property="og:image" content="(.*?)"', html)
         if m:
             pic = _fix(m.group(1))
+        # 播放列表
         eps = []
         for m in re.finditer(r'<a[^>]+href=["\']([^"\']*?/play/[^"\']+)["\'][^>]*>(.*?)</a>', html, re.S):
             t = _clean(m.group(2)) or "播放"
@@ -135,10 +140,18 @@ async def detail(params, context):
                 eps.append({"name": t, "playId": u})
         if not eps:
             eps = [{"name": "播放", "playId": url}]
-        return {"list": [{"vod_id": vid, "vod_name": name, "vod_pic": pic, "vod_play_sources": [{"name": "茶杯狐", "episodes": eps}]}]}
+        return {
+            "list": [{
+                "vod_id": vid,
+                "vod_name": name,
+                "vod_pic": pic,
+                "vod_play_sources": [{"name": "茶杯狐", "episodes": eps}],
+            }]
+        }
     except Exception as e:
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
+
 
 async def play(params, context):
     try:
@@ -149,6 +162,7 @@ async def play(params, context):
             return {"urls": [], "parse": 0, "header": headers}
         if re.search(r"\.(m3u8|mp4|flv)", url, re.I):
             return {"urls": [{"name": "播放", "url": url}], "parse": 0, "header": headers}
+        # 尝试从播放页提取
         html = await _get(url)
         m = re.search(r'"url"\s*:\s*"([^"]+\.m3u8[^"]*)"', html)
         if m:
@@ -158,6 +172,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

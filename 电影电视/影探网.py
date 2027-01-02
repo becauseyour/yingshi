@@ -31,8 +31,8 @@ from urllib.parse import urlencode
 
 try:
     from spider_runner import OmniBox, run
-except Exception:
-    class OmniBox:
+except Exception:  # 本地调试兜底，生产环境由 OmniBox 提供
+    class OmniBox:  # type: ignore
         @staticmethod
         async def log(level, message):
             print("[{}] {}".format(level, message))
@@ -54,6 +54,7 @@ UA = os.environ.get(
 PAGE_SIZE = 30
 VIDEO_EXT = re.compile(r"\.(m3u8|mp4|flv|ts)(\?|$)", re.I)
 
+# 分类：频道页本身不带分页，列表在子分类 slug 上
 CATS = [
     ("电影", [("dongzuopian", "动作片"), ("xijupian", "喜剧片"), ("aiqingpian", "爱情片"),
              ("lunlipian", "伦理片"), ("kehuanpian", "科幻片"), ("kongbupian", "恐怖片"),
@@ -90,6 +91,7 @@ def safe_text(value):
 
 
 async def request_text(url, method="GET", data=None, referer="", retries=2):
+    """统一请求封装：失败返回空串，搜索等关键路径可据此重试"""
     headers = {
         "User-Agent": UA,
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -142,15 +144,17 @@ def page_count(html_text, fallback=1):
 
 
 def container_index(text, cls):
+    """定位列表容器：class 属性可能是多类名组合，这里按首类名匹配"""
     m = re.search(r'class="%s(?:["\s])' % re.escape(cls), text or "")
     return m.start() if m else -1
 
 
 def extract_container(html_text, cls):
+    """按容器类名截取列表区块，避开页面上每页重复的固定推荐块"""
     text = html_text or ""
     idx = container_index(text, cls)
     if idx < 0:
-        return text
+        return text  # 结构变动时退回整页，避免直接空结果
     start = text.rfind("<ul", 0, idx)
     if start < 0:
         return text
@@ -168,6 +172,9 @@ def extract_container(html_text, cls):
 
 
 def parse_cards(html_text, type_id="", type_name="", container="", require_container=False):
+    """列表页/搜索页/首页通用卡片解析。
+    container 限定主列表容器；require_container=True 时容器缺失直接判为失败，
+    防止站点把请求回落到首页时被误当成真实结果。"""
     vods, seen = [], set()
     scope = html_text or ""
     if container:
@@ -189,6 +196,7 @@ def parse_cards(html_text, type_id="", type_name="", container="", require_conta
         pic = abs_url(pm.group(1)) if pm else ""
         if pic.endswith("load.gif"):
             pic = ""
+        # 卡片右下角备注：搜索页是更新状态（pic-text text-right），列表页是片名（text-center），只取前者
         rm = re.search(r'<span class="pic-text text-right">([^<]*)</span>', tag)
         vods.append({
             "vod_id": vid,
@@ -226,6 +234,7 @@ async def category(params, context):
     slug = safe_text(params.get("categoryId") or params.get("tid") or params.get("typeId") or params.get("type_id"))
     page = int(params.get("page") or 1)
     if slug not in NAME_BY_SLUG:
+        # 站点非法 slug 会回落到首页内容，这里直接挡掉
         await log("warn", "category 未知分类 slug={}".format(slug))
         return page_result(page, 1, [])
     try:
@@ -251,10 +260,12 @@ async def search(params, context):
     try:
         html_text = ""
         vods = []
+        # 站点搜索接口偶发返空（实测同一会话连搜第二条起返空），这里做有限重试
         for attempt in range(3):
             html_text = await request_text(url, "POST", {"wd": keyword, "mid": 1, "page": page},
                                            referer="{}/?".format(SITE_URL))
             vods = parse_cards(html_text, container="stui-vodlist__media", require_container=True)
+            # 结果容器存在说明站点正常应答（哪怕 0 条）；缺失说明被限流回落到首页，重试
             if vods or ('class="stui-vodlist__media' in html_text):
                 break
             if attempt < 2:

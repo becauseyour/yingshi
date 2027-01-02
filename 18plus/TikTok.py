@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name TikTok
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/TikTok.py
 # @description TikTok（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -219,19 +219,13 @@ class Spider:
             "Accept": ("tex"+"t/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"),
             ('Acc'+'ept-Language'): ('en-US,en'+';q=0.9,zh-CN;q=0.8'),
         }
-        resp = None
-        for _attempt in range(2):  # 站点偶发空响应，重试一次
-            try:
-                resp = (await self.net.req(url, {
-                    "headers": headers,
-                    "timeout": TIMEOUT_MS,
-                    "buffer": 3,
-                }))
-            except Exception:
-                resp = None
-            if resp and not resp.get("error") and resp.get("content"):
-                break
-        if not resp:
+        try:
+            resp = (await self.net.req(url, {
+                "headers": headers,
+                "timeout": TIMEOUT_MS,
+                "buffer": 3,
+            }))
+        except Exception:
             return ""
         if resp.get("error"):
             return ""
@@ -293,17 +287,24 @@ class Spider:
 
     async def _list_page(self, tid, page):
         videos = _extract_videos((await self._fetch(self._cat_url(tid))))
-        if not videos:
-            return {"list": [], "page": page, "pagecount": 1,
-                    "limit": HOME_PAGE_SIZE, "total": 0}
-        # 站点一页直出全部视频，本地按 30/页切片翻页
-        size = 30
-        pagecount = max(1, (len(videos) + size - 1) // size)
-        page = min(max(1, page), pagecount)
-        chunk = videos[(page - 1) * size: page * size]
-        items = [self._card(v, tid, (page - 1) * size + i) for i, v in enumerate(chunk)]
-        return {"list": items, "page": page, "pagecount": pagecount,
-                "limit": size, "total": len(videos)}
+        items = []
+        for i, v in enumerate(videos):
+            items.append(self._card(v, tid, i))
+        if not items:
+            return {
+                "list": [],
+                "page": page,
+                ("pagecoun"+"t"): 1,
+                "limit": HOME_PAGE_SIZE,
+                "total": 0,
+            }
+        return {
+            "list": items,
+            "page": page,
+            ('pagec'+'ount'): 1,
+            "limit": len(items),
+            "total": len(items),
+        }
 
     def homeContent(self, filter=False):
         classes = []
@@ -326,35 +327,15 @@ class Spider:
         raw_tid = str(tid or "all").strip() or "all"
         return (await self._list_page(raw_tid, page))
 
-    async def searchContent(self, key, quick, pg="1"):
-        # 原为恒空桩。站点 /discover?q= 无服务端视频数据，改走分类页 + 标签过滤
+    def searchContent(self, key, quick, pg="1"):
         page = _page_num(pg)
-        kw = str(key or "").strip().lower()
-        if not kw:
-            return {"list": [], "page": page, "pagecount": 1,
-                    "limit": HOME_PAGE_SIZE, "total": 0}
-        slug = re.sub(r"[^a-z0-9]+", "-", kw).strip("-")
-        tids = []
-        if slug and slug == kw.replace(" ", "-"):
-            tids.append(slug)
-        for cid, _name in CLASSES:
-            if cid not in tids:
-                tids.append(cid)
-        found, seen = [], set()
-        for tid in tids:
-            videos = _extract_videos(await self._fetch(self._cat_url(tid)))
-            for v in videos:
-                if v["path"] in seen:
-                    continue
-                if tid == slug or kw in v["path"].lower():
-                    seen.add(v["path"])
-                    found.append(self._card(v, tid, len(found)))
-            if found and tid == slug:
-                break
-            if len(found) >= 30:
-                break
-        return {"list": found[:30], "page": page, "pagecount": 1,
-                "limit": HOME_PAGE_SIZE, "total": len(found)}
+        return {
+            "list": [],
+            "page": page,
+            ("page"+"count"): 1,
+            "limit": HOME_PAGE_SIZE,
+            "total": 0,
+        }
 
     async def _detail(self, video_id):
         raw_id = str(video_id)
@@ -398,7 +379,7 @@ class Spider:
         for _i in range(28):
             separator += "━"
         lines = [
-            "小七影视",
+            "小七影视交流群: @tvshare23",
             "当前主站: " + self.host,
             separator,
             "【💡 温馨提示：PornTok 竖屏流媒体短视频，支持全屏连刷自适应。】",

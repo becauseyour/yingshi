@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 清纯人妻
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/清纯人妻.py
 # @description 清纯人妻 AV 站点（女优/中字/熟女/制服等），直连 m3u8
 
@@ -28,6 +28,7 @@ CLASSES = [
     {"type_name": "熟女人妻", "type_id": "shu-nv-ren-qi"},
     {"type_name": "制服诱惑", "type_id": "zhi-fu-you-huo"},
     {"type_name": "多人群交", "type_id": "duo-ren-qun-jiao"},
+    {"type_name": "萝莉少女", "type_id": "luo-li-shao-nv"},
     {"type_name": "强奸乱伦", "type_id": "qiang-jian-luan-lun"},
     {"type_name": "网红头条", "type_id": "wang-hong-tou-tiao"},
     {"type_name": "SM调教", "type_id": "SM-tiao-jiao"},
@@ -86,32 +87,51 @@ async def _get(url, timeout=15):
 def _parse_list(html_text):
     items = []
     seen = set()
+    # post-link style
     pattern = r'<a[^>]*href=["\']([^"\']*/v/video-(\d+)/)["\'][^>]*>[\s\S]*?<img[^>]*src=["\']([^"\']+)["\'][^>]*alt=["\']([^"\']*)["\'][^>]*>[\s\S]*?<span>([^<]+)</span>'
     for m in re.finditer(pattern, html_text, re.I):
         href, vid, pic, alt, title = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
         if vid in seen:
             continue
         seen.add(vid)
-        items.append({"vod_id": vid, "vod_name": clean_text(title or alt), "vod_pic": fix_url(pic), "vod_remarks": ""})
+        items.append(
+            {
+                "vod_id": vid,
+                "vod_name": clean_text(title or alt),
+                "vod_pic": fix_url(pic),
+                "vod_remarks": "",
+            }
+        )
     if items:
         return items
+    # fallback simpler
     pattern2 = r'href=["\']([^"\']*/v/video-(\d+)/)["\']'
     for m in re.finditer(pattern2, html_text):
         href, vid = m.group(1), m.group(2)
         if vid in seen:
             continue
         seen.add(vid)
-        items.append({"vod_id": vid, "vod_name": "video-" + vid, "vod_pic": "", "vod_remarks": ""})
+        items.append(
+            {
+                "vod_id": vid,
+                "vod_name": "video-" + vid,
+                "vod_pic": "",
+                "vod_remarks": "",
+            }
+        )
     return items
 
 
 def extract_play(html_text):
     m = re.search(r"(https?://\S+?\.m3u8)", html_text)
-    if m: return m.group(1)
+    if m:
+        return m.group(1)
     m = re.search(r"(https?://\S+?\.mp4)", html_text)
-    if m: return m.group(1)
+    if m:
+        return m.group(1)
     m = re.search(r'var\s+src\s*=\s*(["\'])(.+?)\1', html_text)
-    if m: return m.group(2).replace("\\/", "/")
+    if m:
+        return m.group(2).replace("\\/", "/")
     m = re.search(r'player_data\s*=\s*(\{.*?\})', html_text, re.S)
     if m:
         try:
@@ -124,6 +144,7 @@ def extract_play(html_text):
 
 
 async def home(params, context):
+    # 首页推荐取第一个分类
     first = CLASSES[0]["type_id"]
     url = f"{HOST}/vtype/{first}/"
     html_text = await _get(url)
@@ -141,6 +162,7 @@ async def category(params, context):
         page = 1
     if not tid:
         return {"list": [], "page": 1, "pagecount": 0, "limit": 0, "total": 0}
+
     if page <= 1:
         url = f"{HOST}/vtype/{tid}/"
     else:
@@ -148,11 +170,22 @@ async def category(params, context):
     html_text = await _get(url)
     items = _parse_list(html_text) if html_text else []
     pagecount = page + 1 if len(items) >= 20 else page
-    return {"list": items, "page": page, "pagecount": pagecount, "limit": 24, "total": page * 24}
+    return {
+        "list": items,
+        "page": page,
+        "pagecount": pagecount,
+        "limit": 24,
+        "total": page * 24,
+    }
 
 
 async def detail(params, context):
-    vid = str((params or {}).get("videoId") or (params or {}).get("id") or (params or {}).get("vod_id") or "").strip()
+    vid = str(
+        (params or {}).get("videoId")
+        or (params or {}).get("id")
+        or (params or {}).get("vod_id")
+        or ""
+    ).strip()
     if not vid:
         return {"list": []}
     url = f"{HOST}/v/video-{vid}/"
@@ -168,24 +201,53 @@ async def detail(params, context):
         if m:
             pic = fix_url(m.group(1))
         play_url = extract_play(html_text)
-    return {"list": [{"vod_id": vid, "vod_name": title, "vod_pic": pic, "vod_remarks": "", "vod_play_sources": [{"name": "正片", "episodes": [{"name": "播放", "playId": play_url or url}]}]}]}
+    return {
+        "list": [
+            {
+                "vod_id": vid,
+                "vod_name": title,
+                "vod_pic": pic,
+                "vod_remarks": "",
+                "vod_play_sources": [
+                    {
+                        "name": "正片",
+                        "episodes": [{"name": "播放", "playId": play_url or url}],
+                    }
+                ],
+            }
+        ]
+    }
 
 
 async def play(params, context):
-    play_id = str((params or {}).get("playId") or (params or {}).get("id") or (params or {}).get("url") or "").strip()
+    play_id = str(
+        (params or {}).get("playId")
+        or (params or {}).get("id")
+        or (params or {}).get("url")
+        or ""
+    ).strip()
     if not play_id:
         return {"parse": 0, "url": ""}
     if any(x in play_id for x in [".m3u8", ".mp4", ".flv"]):
-        return {"parse": 0, "url": play_id, "header": {"User-Agent": UA, "Referer": HOST + "/"}}
+        return {
+            "parse": 0,
+            "url": play_id,
+            "header": {"User-Agent": UA, "Referer": HOST + "/"},
+        }
+    # 再解析一次
     html_text = await _get(play_id)
     url = extract_play(html_text) if html_text else ""
     if url:
-        return {"parse": 0, "url": url, "header": {"User-Agent": UA, "Referer": HOST + "/"}}
+        return {
+            "parse": 0,
+            "url": url,
+            "header": {"User-Agent": UA, "Referer": HOST + "/"},
+        }
     return {"parse": 0, "url": play_id, "header": {"User-Agent": UA, "Referer": HOST + "/"}}
 
 
 async def search(params, context):
-    key = str((params or {}).get("keyword") or (params or {}).get("wd") or (params or {}).get("key") or "").strip()
+    key = str((params or {}).get("wd") or (params or {}).get("key") or "").strip()
     page = 1
     try:
         page = max(1, int((params or {}).get("page") or 1))

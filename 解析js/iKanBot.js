@@ -3,7 +3,7 @@
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
 // @dependencies: axios, cheerio
-// @version 1.0.5
+// @version 1.0.4
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/iKanBot.js
 
 
@@ -20,16 +20,17 @@ const OmniBox = require("omnibox_sdk");
 
 // ========== 全局配置 ==========
 const ikanbotConfig = {
-    host: "https://www.ikanbot.com", // www1已301跳www，keepAlive agent跟随跳转会aborted(2027-01-02实测)
+    host: "https://www1.ikanbot.com",
     headers: {
         "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1"
     }
 };
 const DANMU_API = process.env.DANMU_API || "";
 
-// 不设自定义agent：keepAlive agent在跳转/服务端关连接时易aborted/socket hang up，且会绕过环境代理(2027-01-02实测)
 const axiosInstance = axios.create({
-    timeout: 15000
+    timeout: 15000,
+    httpsAgent: new https.Agent({ keepAlive: true, rejectUnauthorized: false }),
+    httpAgent: new http.Agent({ keepAlive: true })
 });
 
 const PAGE_LIMIT = 20;

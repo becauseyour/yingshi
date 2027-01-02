@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 奇优影院
-# @version 1.0.2
+# @version 1.0.1
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/奇优影院.py
 # @description 奇优影院（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -102,7 +102,7 @@ class Spider:
         self.siteName = "奇优影院"
         self.siteUrl = ("https"+"://www.qyvod.com")
         self.brandName = "小七影视"
-        self.brandActor = "小七影视"
+        self.brandActor = "🦋 TG群: @tvshare23"
         self.brandDirector = "小七影视"
         self.lineName = "小七专线"
         self.posterRatio = 0.67
@@ -571,7 +571,7 @@ class Spider:
         for _i in range(28):
             rule += "━"
         return [
-            "小七影视",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

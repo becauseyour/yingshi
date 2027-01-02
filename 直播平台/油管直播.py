@@ -1,10 +1,9 @@
 # -*- coding: utf-8 -*-
 # @name 油管直播
-# @version 1.2.1
+# @version 1.2.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/油管直播.py
 # @description YouTube 直播；OmniBox vod_play_sources + hlsManifestUrl
 
-import hashlib
 import json
 import re
 import time
@@ -178,7 +177,43 @@ def _find_continuation(data):
     return found[0] if found else ""
 
 
-async def _search_first_page(keyword, cache_key):
+async def _search_page(keyword, page=1):
+    """第 1 页抓搜索页并缓存 continuation token，后续页走 youtubei 真分页。"""
+    cache_key = "yt_live_cont_%s" % re.sub(r"[^0-9A-Za-z]+", "_", str(keyword))[:40]
+    if page > 1:
+        try:
+            cached = await OmniBox.getCache(cache_key)
+        except Exception:
+            cached = None
+        if isinstance(cached, dict) and int(cached.get("expiresAt") or 0) > int(time.time()):
+            token = (cached.get("tokens") or {}).get(str(page - 1))
+            api_key = cached.get("api_key") or ""
+            if token and api_key:
+                payload = {
+                    "context": {"client": {"clientName": "WEB", "clientVersion": "2.20261228.00.00", "hl": "zh-CN", "gl": "US"}},
+                    "continuation": token,
+                }
+                headers = dict(HEADERS)
+                headers.update({"Content-Type": "application/json", "Origin": "https://www.youtube.com"})
+                r = await _req(
+                    "https://www.youtube.com/youtubei/v1/search?key=%s&prettyPrint=false" % quote(api_key),
+                    {"method": "POST", "headers": headers, "body": json.dumps(payload), "timeout": 15},
+                )
+                body = r.get("body") or ""
+                data = json.loads(body if isinstance(body, str) else body.decode("utf-8", "ignore") or "{}")
+                videos = _extract_videos(data, 30)
+                next_token = _find_continuation(data)
+                if next_token:
+                    cached.setdefault("tokens", {})[str(page)] = next_token
+                    cached["expiresAt"] = int(time.time()) + 600
+                    try:
+                        await OmniBox.setCache(cache_key, cached)
+                    except Exception:
+                        pass
+                return videos
+        # 无 token 时先补抓第 1 页再递归
+        await _search_page(keyword, 1)
+        return await _search_page(keyword, page)
     url = "https://www.youtube.com/results?search_query=%s&sp=EgJAAQ%%253D%%253D" % quote(str(keyword or "live"))
     res = await _req(url, {"method": "GET", "headers": HEADERS, "timeout": 15})
     page_text = res.get("body") or ""
@@ -198,69 +233,11 @@ async def _search_first_page(keyword, cache_key):
             pass
     return _extract_videos(data, 30)
 
-
-async def _search_page(keyword, page=1):
-    """第 1 页抓搜索页并缓存 continuation token，后续页走 youtubei 真分页。
-
-    跳页（如直接请求第 3 页）时从第 2 页起逐页补 token，有界迭代；
-    拿不到 token 时返回空，不再递归重抓第 1 页（旧版会无限递归）。
-    缓存键用关键词哈希，避免中文关键词清洗后互相碰撞串页。
-    """
-    page = max(1, min(_to_int(page, 1) or 1, 50))
-    cache_key = "yt_live_cont_" + hashlib.md5(str(keyword or "live").encode("utf-8")).hexdigest()
-    if page == 1:
-        return await _search_first_page(keyword, cache_key)
-    videos = []
-    for current in range(2, page + 1):
-        try:
-            cached = await OmniBox.getCache(cache_key)
-        except Exception:
-            cached = None
-        if not (isinstance(cached, dict) and int(cached.get("expiresAt") or 0) > int(time.time())):
-            if current != 2:
-                break
-            await _search_first_page(keyword, cache_key)
-            try:
-                cached = await OmniBox.getCache(cache_key)
-            except Exception:
-                cached = None
-        token = ((cached or {}).get("tokens") or {}).get(str(current - 1))
-        api_key = (cached or {}).get("api_key") or ""
-        if not token or not api_key:
-            await OmniBox.log("warn", "[youguan] no continuation token keyword=%s page=%s" % (keyword, current))
-            return []
-        payload = {
-            "context": {"client": {"clientName": "WEB", "clientVersion": "2.20261228.00.00", "hl": "zh-CN", "gl": "US"}},
-            "continuation": token,
-        }
-        headers = dict(HEADERS)
-        headers.update({"Content-Type": "application/json", "Origin": "https://www.youtube.com"})
-        r = await _req(
-            "https://www.youtube.com/youtubei/v1/search?key=%s&prettyPrint=false" % quote(api_key),
-            {"method": "POST", "headers": headers, "body": json.dumps(payload), "timeout": 15},
-        )
-        body = r.get("body") or ""
-        data = json.loads(body if isinstance(body, str) else body.decode("utf-8", "ignore") or "{}")
-        videos = _extract_videos(data, 30)
-        next_token = _find_continuation(data)
-        if next_token:
-            cached.setdefault("tokens", {})[str(current)] = next_token
-            cached["expiresAt"] = int(time.time()) + 600
-            try:
-                await OmniBox.setCache(cache_key, cached)
-            except Exception:
-                pass
-        elif current < page:
-            return []
-    return videos
-
 async def _extract_hls(video_id):
     video_id = _normalize_vid(video_id)
     watch = "https://www.youtube.com/watch?v=%s" % video_id
     res = await _req(watch, {"method": "GET", "headers": HEADERS, "timeout": 15})
     page = res.get("body") or ""
-    if isinstance(page, bytes):
-        page = page.decode("utf-8", "ignore")
     player = _extract_json_after(page, "ytInitialPlayerResponse") or {}
     streaming = player.get("streamingData") or {}
     hls = (streaming.get("hlsManifestUrl") or "").strip()

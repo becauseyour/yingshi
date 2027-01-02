@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 护士AV
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/护士AV.py
 # @description 护士AV站源（OmniBox 适配版）：HTML 直出、player_aaaa 解析
 
@@ -53,14 +53,6 @@ def _unescape(s):
 
 async def _get(path):
     url = path if path.startswith("http") else HOST + PREFIX + path
-    for _attempt in range(3):
-        body = await _get_once(url)
-        if body:
-            return body
-    return ""
-
-
-async def _get_once(url):
     res = await OmniBox.request(
         url,
         {

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 51黑料
-# @version 1.0.3
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/51黑料.py
 # @description 51黑料（OmniBox）：多域名探测 + article/dplayer 解析
 
@@ -20,20 +20,21 @@ UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 )
-# 2027-01-02 巡检：站点分类 slug 已换（旧 slug 全 404），按首页实测更新
 FALLBACK_CATS = [
-    ("wpcz", "今日热料"),
-    ("toprb", "top热榜"),
-    ("whmx", "明星黑料"),
-    ("mrdg", "网红黑料"),
-    ("xyfq", "校园风情"),
-    ("duanju", "ai短剧"),
-    ("91yc", "91原创"),
-    ("ypfx", "约炮分享"),
-    ("ckxw", "吃瓜新闻"),
-    ("sylp", "深夜撸片"),
-    ("jjdm", "禁忌动漫"),
-    ("jdsj", "经典三级"),
+    ("jinriheiliao", "今日黑料"),
+    ("wanghongheiliao", "明星网红"),
+    ("shenghuoheiliao", "素人私拍"),
+    ("toupaixiemi", "偷拍泄密"),
+    ("xiaoyuanyinluan", "校园淫乱"),
+    ("luanlunshequ", "乱伦社区"),
+    ("lieqizhongkou", "猎奇重口"),
+    ("jingxuanheji", "探花精选"),
+    ("gouxueduanju", "AI短剧"),
+    ("bilujingping", "网黄专区"),
+    ("AVnvyou", "AV女优"),
+    ("AIfuli", "精选动漫"),
+    ("bichiregua", "必吃热瓜"),
+    ("zhutidasai", "主题大赛"),
 ]
 
 _site = ""
@@ -106,7 +107,7 @@ def _clean(text):
 
 def _parse_cats(html):
     classes, seen = [], set()
-    for href, _slug, name in re.findall(
+    for href, name in re.findall(
         r'href="(/category/([^/"]+)/)"[^>]*>([^<]{2,30})</a>',
         html or "",
     ):

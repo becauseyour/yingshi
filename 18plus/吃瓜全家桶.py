@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 吃瓜全家桶
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/吃瓜全家桶.py
 # @description 吃瓜全家桶（OmniBox）：多平台吃瓜聚合（吃瓜网/51吃瓜/91吃瓜/718吃瓜）。品牌统一为小七影视。
 
@@ -102,14 +102,8 @@ async def detail(params, context):
         m = re.search(r"<h1[^>]*>([^<]+)</h1>", html)
         if m:
             title = _clean(m.group(1))
-        # extract video urls（dplayer data-config 里是转义斜杠 https:\/\/...，先还原）
-        urls = []
-        for u in re.findall(r'(https?://[^"\'\s]+\.(?:m3u8|mp4)[^"\'\s]*)',
-                            re.sub(r"\\u00([0-9a-fA-F]{2})",
-                                   lambda m: chr(int(m.group(1), 16)),
-                                   (html or "").replace("\\/", "/").replace("&amp;", "&"))):
-            if u not in urls:
-                urls.append(u)
+        # extract video urls
+        urls = re.findall(r'(https?://[^"\'\s]+\.m3u8[^"\'\s]*)', html)
         eps = [{"name": f"播放{i+1}", "playId": u} for i, u in enumerate(urls[:5])]
         if not eps:
             eps = [{"name": "网页播放", "playId": f"{host}/archives/{aid}/"}]

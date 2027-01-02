@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 黄果短剧
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/黄果短剧.py
 # @description 黄果短剧（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -381,7 +381,7 @@ class Spider:
         self.siteHost = ("https://"+"huangguoai.io")
         self.hgKey = ("8"+"8f1f4f88de7eaf666233b1f4779dbab")
         self.brandName = "小七影视"
-        self.brandActor = "小七影视"
+        self.brandActor = "小七 TG群: @tvshare23"
         self.brandDirector = "小七影视"
         self.lineName = "小七专线"
         self._ua = ('M'+'ozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36')
@@ -784,7 +784,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视",
+            "小七影视交流群: @tvshare23",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

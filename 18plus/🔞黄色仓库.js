@@ -1,5 +1,5 @@
 // @name 黄色仓库
-// @version 1.4.1
+// @version 1.4.0
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/🔞黄色仓库.js
 /**
  * 黄色仓库 MacCMS 采集源（OmniBox）
@@ -96,28 +96,14 @@ function formatVideos(list) {
 
 function formatClasses(classes) {
   if (!Array.isArray(classes)) return [];
-  // 分类审查(2027-01-02巡检): 明确未成年编码/人兽分类删除, 含糊风格词改中性名保留
-  var CLASS_BLOCK = ["萝莉", "幼女", "未成年", "人兽"];
-  var CLASS_RENAME = { "少女/女友": "女友", "淫乱学生妹": "制服角色", "学生妹": "制服角色",
-    "學生妹": "制服角色", "教师学生": "师生角色", "学生空姐": "空姐角色",
-    "校园情事": "青春剧情", "童颜巨乳": "巨乳" };
-  var pidSet = {};
-  classes.forEach(function (c) {
-    var pid = String((c && (c.type_pid || c.TypePID)) || "");
-    if (pid && pid !== "0") pidSet[pid] = 1;
-  });
   var seen = {};
   var out = [];
   for (var i = 0; i < classes.length; i++) {
     var cls = classes[i];
     if (!cls || typeof cls !== "object") continue;
     var typeId = String(cls.type_id || cls.TypeID || "");
-    var typeName = String(cls.type_name || cls.TypeName || "").trim();
-    if (CLASS_BLOCK.some(function (k) { return typeName.indexOf(k) >= 0; })) continue;
-    if (typeName === "少女破处") continue;
-    if (CLASS_RENAME[typeName]) typeName = CLASS_RENAME[typeName];
-    // 父级分类 videolist 为空, 只保留叶子分类
-    if (!typeId || seen[typeId] || pidSet[typeId] || !typeName) continue;
+    var typeName = String(cls.type_name || cls.TypeName || "");
+    if (!typeId || seen[typeId]) continue;
     seen[typeId] = 1;
     out.push({ type_id: typeId, type_name: typeName || ("分类" + typeId) });
   }

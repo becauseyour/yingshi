@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 追光影视
-# @version 1.0.4
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/追光影视.py
 # @description 追光影视（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -16,8 +16,6 @@ except Exception:
     import urllib.error as _urlerr
     import urllib.parse as _urlparse
     import http.cookiejar as _cookiejar
-    import gzip as _gzip
-    import zlib as _zlib
     class _Resp:
         def __init__(self, status, body, headers=None, url=""):
             self.status_code = status
@@ -43,26 +41,6 @@ except Exception:
                 yield self.content[i:i + (chunk_size or 8192)]
         def close(self):
             pass
-    def _maybe_decompress(body, headers):
-        # 服务端/中间代理可能无视 identity 仍返回 gzip/deflate，垫片必须解压（同 ASMR吧 v1.0.3）
-        if not body:
-            return body
-        try:
-            enc = ""
-            try:
-                enc = (headers.get("Content-Encoding") or headers.get("content-encoding") or "").lower()
-            except Exception:
-                pass
-            if "gzip" in enc or body[:2] == b"\x1f\x8b":
-                return _gzip.decompress(body)
-            if "deflate" in enc:
-                try:
-                    return _zlib.decompress(body)
-                except Exception:
-                    return _zlib.decompress(body, -_zlib.MAX_WBITS)
-        except Exception:
-            pass
-        return body
     def _do_once(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         if isinstance(timeout, (tuple, list)):
@@ -102,9 +80,9 @@ except Exception:
                     body = getattr(_e, "partial", b"") or b""
                     if not body:
                         raise
-                return _Resp(resp.status, _maybe_decompress(body, resp.headers), resp.headers, resp.geturl())
+                return _Resp(resp.status, body, resp.headers, resp.geturl())
         except _urlerr.HTTPError as e:
-            return _Resp(e.code, _maybe_decompress(e.read(), e.headers), e.headers, url)
+            return _Resp(e.code, e.read(), e.headers, url)
     def _do(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         last = None
@@ -122,20 +100,17 @@ except Exception:
             self.cookies = {}
             self._jar = _cookiejar.CookieJar()
             self._opener = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self._jar))
-            self._opener_insecure = _urlreq.build_opener(
-                _urlreq.HTTPCookieProcessor(self._jar),
-                _urlreq.HTTPSHandler(context=_ssl._create_unverified_context()))
         def _merge(self, headers):
             h = dict(self.headers); h.update(headers or {})
             return h
         def get(self, url, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("GET", url, self._merge(headers), timeout=timeout,
-                       opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
+                       opener=self._opener, **kw)
         def post(self, url, data=None, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("POST", url, self._merge(headers), data=data,
-                       timeout=timeout, opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
+                       timeout=timeout, opener=self._opener, **kw)
         def close(self):
             pass
     class _RequestsShim:
@@ -281,13 +256,7 @@ class _SpiderImpl(Spider):
             for line in lines:
                 # ep_runs: 集名列表, 或 [[前缀,起,止,后缀]] 区间压缩
                 eps = []
-                # 新版 lines[].episodes = [{idx,name,no}]; 旧版 ep_runs 区间压缩
-                for ep in line.get("episodes") or []:
-                    if isinstance(ep, dict):
-                        eps.append(str(ep.get("name") or ("第%s集" % ep.get("no", len(eps) + 1))))
-                    else:
-                        eps.append(str(ep))
-                for run_ in (line.get("ep_runs") or []) if not eps else []:
+                for run_ in line.get("ep_runs") or []:
                     if isinstance(run_, (list, tuple)) and len(run_) == 4:
                         pre, lo, hi, suf = run_
                         eps += [f"{pre}{n}{suf}" for n in range(int(lo), int(hi) + 1)]
@@ -334,43 +303,19 @@ class _SpiderImpl(Spider):
         if url.startswith("http") and (".m3u8" in url or ".mp4" in url):
             return {"url": url}
         if url.startswith("/play/"):
-            # 新版播放走 /api/xg-play/{work}/{line}/{no} (旧 playback.raw_url 已变相对路径)
-            m = re.match(r"/play/(\d+)/(\d+)/(\d+)", url)
-            if m:
-                try:
-                    api = "%s/api/xg-play/%s/%s/%s" % (HOST, m.group(1), m.group(2), m.group(3))
-                    r = self._session.get(api, headers={
-                        "User-Agent": UA, "Referer": HOST + url,
-                        "X-Xigua-Work": m.group(1), "X-QH-Parser": "0",
-                    }, timeout=15)
-                    data = json.loads(r.text or "{}")
-                    mode = data.get("mode") or ""
-                    u = data.get("url") or ""
-                    if u and mode in ("video", "hls"):
-                        return {"url": u, "header": {"User-Agent": UA}}
-                    if u and mode == "iframe":
-                        # 解析器 iframe 里常嵌直链 m3u8, 抽出来直播
-                        from urllib.parse import unquote as _uq
-                        mm = re.search(r"https?://[^\s\"']+\.m3u8[^\s\"']*", _uq(u))
-                        if mm:
-                            return {"url": mm.group(0), "header": {"User-Agent": UA}}
-                        return {"url": u, "parse": 1, "header": {"User-Agent": UA}}
-                    if u and mode == "lx":
-                        return {"url": u, "parse": 1, "header": {"User-Agent": UA}}
-                except Exception:
-                    pass
             data = self._play_json(HOST + url)
             pb = (data or {}).get("playback") or {}
             raw = pb.get("raw_url") or ""
             play_url = pb.get("play_url") or ""
-            if raw and (".m3u8" in raw or ".mp4" in raw) and raw.startswith("http"):
+            # 自营等直链源 raw_url 即 m3u8, 直接播
+            if raw and (".m3u8" in raw or ".mp4" in raw):
                 return {"url": raw, "header": {"User-Agent": UA}}
+            # 官采源 (腾讯/奇艺等) raw_url 为原站链接, 交壳子解析
             if raw and raw.startswith("http"):
                 return {"url": raw, "parse": 1, "header": {"User-Agent": UA}}
             if play_url and play_url.startswith("http"):
                 return {"url": play_url, "parse": 1, "header": {"User-Agent": UA}}
-            # 官采 external 等无直链: 网页兜底
-            return {"url": HOST + url, "parse": 1, "header": {"User-Agent": UA}}
+            return {"url": ""}
         return {"url": url}
 
     def _get(self, url, timeout=20):
@@ -392,13 +337,11 @@ class _SpiderImpl(Spider):
         r = self._get(url, timeout=15000)
         for m in re.finditer(r'<script(?![^>]+src=)[^>]*>([\s\S]*?)</script>', r.text):
             s = m.group(1).strip()
-            if s.startswith("{") and '"work"' in s[:2000] and '"lines"' in s:
+            if s.startswith('{"work"'):
                 try:
-                    data = json.loads(s)
-                    if isinstance(data, dict) and data.get("work"):
-                        return data
+                    return json.loads(s)
                 except Exception:
-                    continue
+                    return None
         return None
 
     def _abs(self, u):

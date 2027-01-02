@@ -27,6 +27,7 @@ CATS = [
 ]
 CAT_MAP = {cid: path for cid, _, path in CATS}
 
+
 async def _get(url):
     try:
         res = await OmniBox.request(
@@ -47,14 +48,17 @@ async def _get(url):
         await OmniBox.log("error", f"[爆色] get failed: {e}")
         return ""
 
+
 def _decrypt(encoded):
     try:
         s = encoded[::-1]
         pad = len(s) % 4
-        if pad: s += "=" * (4 - pad)
+        if pad:
+            s += "=" * (4 - pad)
         return base64.b64decode(s).decode("utf-8", errors="replace")
     except Exception:
         return ""
+
 
 def _parse_cards(html, cat_name=""):
     items = []
@@ -86,14 +90,21 @@ def _parse_cards(html, cat_name=""):
         remarks = duration
         if cat_name:
             remarks = f"[{cat_name}] {remarks}".strip()
-        items.append({"vod_id": vid, "vod_name": title, "vod_pic": pic, "vod_remarks": remarks})
+        items.append({
+            "vod_id": vid,
+            "vod_name": title,
+            "vod_pic": pic,
+            "vod_remarks": remarks,
+        })
     return items
+
 
 async def home(params, context):
     classes = [{"type_id": cid, "type_name": name} for cid, name, _ in CATS]
     try:
         await OmniBox.log("info", "[home] start")
         list_ = []
+        # 首页拉最新 + 几个分类
         html = await _get(f"{HOST}/video")
         list_.extend(_parse_cards(html, "最新")[:12])
         for cid, name, path in CATS[1:4]:
@@ -104,6 +115,7 @@ async def home(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": classes, "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -119,6 +131,7 @@ async def category(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def search(params, context):
     try:
@@ -136,6 +149,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -158,10 +172,19 @@ async def detail(params, context):
             play_url = _decrypt(m.group(1))
         if not play_url:
             return {"list": []}
-        return {"list": [{"vod_id": vid, "vod_name": title or vid, "vod_pic": pic, "vod_remarks": "MP4", "vod_play_sources": [{"name": "BaoPorn", "episodes": [{"name": "播放", "playId": play_url}]}]}]}
+        return {
+            "list": [{
+                "vod_id": vid,
+                "vod_name": title or vid,
+                "vod_pic": pic,
+                "vod_remarks": "MP4",
+                "vod_play_sources": [{"name": "BaoPorn", "episodes": [{"name": "播放", "playId": play_url}]}],
+            }]
+        }
     except Exception as e:
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
+
 
 async def play(params, context):
     try:
@@ -174,6 +197,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

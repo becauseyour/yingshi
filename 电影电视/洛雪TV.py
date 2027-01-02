@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 洛雪TV
-# @version 2.0.1
+# @version 2.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/洛雪TV.py
 # @description 洛雪TV 聚合源（OmniBox 适配版）：跨源聚合、验证码自动解题、官源 BFQ 解析、健康探测、池子缓存
 #
@@ -45,30 +45,6 @@ class _FetchResp:
         self.content = (text or "").encode("utf-8", "ignore")
         self.status_code = status
 
-
-def _decompress_body(raw, headers=None):
-    """按 Content-Encoding/魔数解压 gzip/deflate (服务端/代理会无视 identity 强行 gzip)。"""
-    if not raw:
-        return raw
-    enc = ""
-    try:
-        enc = str((headers or {}).get("Content-Encoding") or "").lower()
-    except Exception:
-        enc = ""
-    try:
-        if "gzip" in enc or raw[:2] == b"\x1f\x8b":
-            import gzip as _gz
-            return _gz.decompress(raw)
-        if "deflate" in enc:
-            import zlib as _zl
-            try:
-                return _zl.decompress(raw)
-            except Exception:
-                return _zl.decompress(raw, -_zl.MAX_WBITS)
-    except Exception:
-        return raw
-    return raw
-
 def _sync_fetch(url, headers=None, timeout=15, **kw):
     """在同步上下文中调用 OmniBox.request（通过 asyncio 桥接）。"""
     try:
@@ -85,8 +61,7 @@ def _sync_fetch(url, headers=None, timeout=15, **kw):
             import urllib.request as _ur
             req = _ur.Request(url, headers=headers or {})
             with _ur.urlopen(req, timeout=timeout, context=_SSL_CTX) as rsp:
-                raw = _decompress_body(rsp.read(), getattr(rsp, "headers", None))
-                return _FetchResp(raw.decode("utf-8", "ignore"), getattr(rsp, "status", 200))
+                return _FetchResp(rsp.read().decode("utf-8", "ignore"), getattr(rsp, "status", 200))
         except Exception:
             return _FetchResp("", 0)
 
@@ -1101,8 +1076,7 @@ class LxyySpider(Spider):
                 },
             )
             with _urlreq.urlopen(req, timeout=PROBE_TIMEOUT, context=_SSL_CTX) as rsp:
-                chunk = rsp.read(65536)
-                chunk = _decompress_body(chunk, getattr(rsp, "headers", None))[:512]
+                chunk = rsp.read(512)
             text = (chunk or b"").decode("utf-8", "ignore")
             if ".m3u" in (url or "").lower():
                 return ("#EXTM3U" in text) or ("#EXT-X" in text)
@@ -1508,7 +1482,7 @@ class LxyySpider(Spider):
 
         videos = []
         data = self._api({"action": "home"}, timeout=15)
-        if data and (data.get("success") or data.get("categories")):
+        if data and data.get("success"):
             cats = data.get("categories") or {}
             for name in cats:
                 for r in (cats.get(name) or []):
@@ -1861,12 +1835,7 @@ async def home(params, context):
         if videos and videos.get("list"):
             result["list"] = videos["list"]
         else:
-            # home 接口偶发验证码/超时返回空时, 用电影分类兜底, 不缓存空首页
-            try:
-                cat = await category({"categoryId": "movie", "page": 1}, context)
-                result["list"] = cat.get("list") or []
-            except Exception:
-                result["list"] = []
+            result.setdefault("list", [])
         return result
     except Exception as e:
         await OmniBox.log("error", f"[home] 失败: {e}")

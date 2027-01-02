@@ -1,16 +1,14 @@
 # -*- coding: utf-8 -*-
 # @name 低端影视
-# @version 2.0.2
+# @version 2.0.1
 # @description 低端影视（OmniBox）：基于新站公开 REST API（ddys.cloud / ddys.io / ddys.fyi /api/v1），支持分类筛选、搜索、详情、多线路 m3u8 直链播放
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/%E4%BD%8E%E7%AB%AF%E5%BD%B1%E8%A7%86.py
-
-import re
 
 from spider_runner import OmniBox, run
 
 API_BASES = [
-    "https://ddys.io/api/v1",
     "https://ddys.cloud/api/v1",
+    "https://ddys.io/api/v1",
     "https://ddys.fyi/api/v1",
 ]
 API_BASE = None
@@ -183,19 +181,7 @@ async def detail(params, context):
         for i, s in enumerate(online, 1):
             name = s.get("name") or f"线路{i}"
             url = s.get("url") or ""
-            # url 可能是打包串: 第1集$https://...m3u8#第2集$https://...
-            if "#" in url or "$http" in url:
-                for part in url.split("#"):
-                    part = part.strip()
-                    if not part:
-                        continue
-                    if "$" in part:
-                        ep_name, ep_url = part.split("$", 1)
-                    else:
-                        ep_name, ep_url = name, part
-                    if ep_url.startswith("http"):
-                        episodes.append({"name": ep_name.strip() or name, "playId": ep_url.strip()})
-            elif url:
+            if url:
                 episodes.append({"name": name, "playId": url})
 
         # 下载源也作为可选集
@@ -237,10 +223,7 @@ async def play(params, context):
 
     # playId 是直链则直接返回，否则当 slug 取第一条源
     url = raw
-    if "$http" in raw or "#" in raw:
-        m = re.search(r"https?://[^#\s]+", raw)
-        url = m.group(0) if m else ""
-    if url and not url.startswith("http"):
+    if not raw.startswith("http"):
         try:
             src = await _request(f"/movies/{raw}/sources")
             online = (src.get("data") or {}).get("online") or []

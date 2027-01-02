@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name Chaturbate2直播
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/Chaturbate2直播.py
 # @description Chaturbate2直播（OmniBox）：room-list API + HLS 直链
 
@@ -61,7 +61,7 @@ async def _get_json(path):
             return None, status
         return json.loads(body), status
     except Exception as e:
-        await OmniBox.log("warn", "[chaturbate] json fail %s %s" % (url[:100], e))
+        await OmniBox.log("warn", "[json] %s %s" % (url, e))
         return None, 0
 
 
@@ -94,7 +94,7 @@ async def home(params, context):
         c = _card(r)
         if c:
             items.append(c)
-    await OmniBox.log("info", "[chaturbate] home status=%s rooms=%s" % (status, len(items)))
+    await OmniBox.log("info", "[home] status=%s rooms=%s" % (status, len(items)))
     return {"class": classes, "list": items, "filters": {}}
 
 
@@ -168,6 +168,7 @@ async def detail(params, context):
     uname = str(p.get("videoId") or p.get("id") or p.get("vod_id") or "").strip()
     if not uname:
         return {"list": []}
+    # optional existence check via page
     try:
         res = await OmniBox.request(
             HOST + "/" + quote(uname, safe="") + "/",

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 剧圈圈
-# @version 1.0.3
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%94%B5%E5%BD%B1%E7%94%B5%E8%A7%86/剧圈圈.py
 # @description 剧圈圈在线站源（OmniBox 适配版）：强制移动端 UA 以支持 PC/移动端客户端、suggest 搜索、jx/api 解密直链
 
@@ -322,14 +322,7 @@ def _final_from(raw):
     try:
         data = json.loads(raw)
     except Exception:
-        # jx/api.php 响应前混有 PHP Deprecated 警告, 截取 JSON 段再解析
-        i = raw.find('{"code"')
-        if i < 0:
-            return ""
-        try:
-            data = json.loads(raw[i:])
-        except Exception:
-            return ""
+        return ""
     if not isinstance(data, dict) or data.get("code") != 200:
         return ""
     enc = (data.get("data") or {}).get("url") or ""
@@ -445,22 +438,6 @@ async def search(params, context):
                     })
         except Exception:
             pass
-        if not items and len(key) > 2:
-            # suggest 对带季号/数字的完整标题常返回空, 缩词重试
-            short = re.sub(r"(第.+季|\d+)$", "", key).strip() or key[:4]
-            if short and short != key:
-                html2 = await _get("/index.php/ajax/suggest?mid=1&wd=%s&limit=50" % quote(short),
-                                   referer=HOST + "/", xhr=True)
-                try:
-                    data2 = json.loads(html2) if html2 else {}
-                    for it in data2.get("list") or []:
-                        vid = str(it.get("id") or "").strip()
-                        name = (it.get("name") or "").strip()
-                        if vid and name:
-                            items.append({"vod_id": vid, "vod_name": name,
-                                          "vod_pic": _abs(it.get("pic") or ""), "vod_remarks": ""})
-                except Exception:
-                    pass
         per = 20
         chunk = items[(page - 1) * per: page * per]
         pagecount = (len(items) + per - 1) // per or 1

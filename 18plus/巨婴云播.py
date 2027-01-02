@@ -15,9 +15,11 @@ UA = "Mozilla/5.0 (Linux; Android 13; SM-S9080) AppleWebKit/537.36 (KHTML, like 
 
 GROUPS = [("精选推荐", 0, 6), ("国产AV", 6, 10), ("日本AV", 16, 10), ("欧美AV", 26, 4), ("H动漫", 30, 6)]
 
+
 def _html_unescape(s):
     import html as _h
     return _h.unescape(s) if s else s
+
 
 async def _get(url, referer=None):
     try:
@@ -27,6 +29,7 @@ async def _get(url, referer=None):
     except Exception as e:
         await OmniBox.log("error", f"[巨婴] get failed: {e}")
         return ""
+
 
 def _dec_page(raw):
     if not raw:
@@ -41,6 +44,7 @@ def _dec_page(raw):
     except Exception:
         return raw
 
+
 def _dec_api(raw):
     try:
         j = json.loads(raw)
@@ -51,6 +55,7 @@ def _dec_api(raw):
         return unquote(b.decode("utf-8", "ignore"))
     except Exception:
         return ""
+
 
 def _u(u):
     if not u:
@@ -63,6 +68,7 @@ def _u(u):
     if u.startswith("/"):
         return SITE.rstrip("/") + u
     return SITE.rstrip("/") + "/" + u.lstrip("/")
+
 
 def _items(html):
     out, seen = [], set()
@@ -79,8 +85,14 @@ def _items(html):
         if vid in seen:
             continue
         seen.add(vid)
-        out.append({"vod_id": vid, "vod_name": _html_unescape(tm.group(1)).strip(), "vod_pic": _u(im.group(1)) if im else "", "vod_remarks": ""})
+        out.append({
+            "vod_id": vid,
+            "vod_name": _html_unescape(tm.group(1)).strip(),
+            "vod_pic": _u(im.group(1)) if im else "",
+            "vod_remarks": "",
+        })
     return out
+
 
 async def _cats():
     html = _dec_page(await _get(SITE))
@@ -94,15 +106,19 @@ async def _cats():
         out.append({"type_id": cid, "type_name": name})
     return out
 
+
 async def home(params, context):
     try:
         cats = await _cats()
         classes = [{"type_id": f"g:{i}", "type_name": n} for i, (n, _, _) in enumerate(GROUPS)]
+        if not classes:
+            classes = cats[:10]
         html = _dec_page(await _get(SITE))
         return {"class": classes or cats, "list": _items(html), "filters": {}}
     except Exception as e:
         await OmniBox.log("error", f"[home] {e}")
         return {"class": [], "list": [], "filters": {}}
+
 
 async def category(params, context):
     try:
@@ -135,6 +151,7 @@ async def category(params, context):
         await OmniBox.log("error", f"[category] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
 
+
 async def search(params, context):
     try:
         p = params or {}
@@ -149,6 +166,7 @@ async def search(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[search] {e}")
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
+
 
 async def detail(params, context):
     try:
@@ -187,6 +205,7 @@ async def detail(params, context):
         await OmniBox.log("error", f"[detail] {e}")
         return {"list": []}
 
+
 async def play(params, context):
     try:
         p = params or {}
@@ -202,6 +221,7 @@ async def play(params, context):
     except Exception as e:
         await OmniBox.log("error", f"[play] {e}")
         return {"urls": [], "parse": 0, "header": {}}
+
 
 if __name__ == "__main__":
     run({"home": home, "category": category, "detail": detail, "search": search, "play": play})

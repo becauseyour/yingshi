@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # @name 小七影院
-# @version 1.0.4
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/小七影院.py
-# @description 小七影院（OmniBox 18plus）：导航自动寻站 + 分类筛选 + m3u8 直链
+# @description 小七影院（原蝴蝶影院 OmniBox 18plus）：导航自动寻站 + 分类筛选 + m3u8 直链
 
 import json
 import os
@@ -258,17 +258,11 @@ async def search(params, context):
         return {"list": [], "page": 1, "pagecount": 0, "total": 0}
     try:
         host = await _discover_host()
-        # 站内搜索入口是 /node/search?keywords=（旧 /search/ 路由已 503）
-        path = "/node/search?keywords=%s" % quote(key)
+        path = "/search/%s" % quote(key)
         if page > 1:
-            path += "&page=%d" % page
+            path += "?page=%d" % page
         status, body, _ = await _http(host + path, host + "/")
         items = _cards(body, host)
-        if not items:
-            status, body, _ = await _http(host + "/search/" + quote(key), host + "/")
-            items = _cards(body, host)
-        if not items:
-            await OmniBox.log("warn", "[xiaoqiyingyuan] search empty status=%s key=%s" % (status, key))
         return {"list": items, "page": page, "pagecount": page + (1 if len(items) >= 24 else 0), "total": len(items)}
     except Exception as e:
         await OmniBox.log("error", "[search] %s" % e)

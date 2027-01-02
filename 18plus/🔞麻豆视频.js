@@ -1,5 +1,4 @@
 // @name 麻豆视频
-// @version 1.0.1
 /**
  * OmniBox 采集站直接爬虫脚本
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/🔞麻豆视频.js
@@ -322,23 +321,6 @@ function formatClasses(classes) {
   const seen = new Set();
   const result = [];
 
-  // 分类审查(2027-01-02巡检): 明确未成年编码/人兽分类删除, 含糊风格词改中性名保留
-  const CLASS_BLOCK = ["萝莉", "幼女", "未成年", "人兽"];
-  const CLASS_RENAME = [
-    ["少女/女友", "女友"], ["少女破处", null], ["淫乱学生妹", "制服角色"],
-    ["学生妹", "制服角色"], ["學生妹", "制服角色"], ["教师学生", "师生角色"],
-    ["学生空姐", "空姐角色"], ["校园情事", "青春剧情"], ["童颜巨乳", "巨乳"],
-  ];
-  function cleanClassName(name) {
-    for (const k of CLASS_BLOCK) if (name.includes(k)) return null;
-    for (const [from, to] of CLASS_RENAME) if (name === from) return to;
-    return name;
-  }
-  // 父级分类(有子分类) videolist 为空, 只保留叶子分类
-  const pidSet = new Set(
-    classes.map((c) => String((c && (c.type_pid || c.TypePID)) || "")).filter((x) => x && x !== "0")
-  );
-
   for (const cls of classes) {
     if (typeof cls !== "object" || cls === null) {
       continue;
@@ -346,10 +328,10 @@ function formatClasses(classes) {
 
     const typeId = String(cls.type_id || cls.TypeID || "");
     const typePid = String(cls.type_pid || cls.TypePID || "");
-    const typeName = cleanClassName(String(cls.type_name || cls.TypeName || "").trim());
+    const typeName = String(cls.type_name || cls.TypeName || "").trim();
 
-    // 去重/父级分类/审查删除
-    if (!typeId || !typeName || seen.has(typeId) || pidSet.has(typeId)) {
+    // 去重
+    if (!typeId || seen.has(typeId)) {
       continue;
     }
     seen.add(typeId);

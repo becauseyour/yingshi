@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 直播录屏
-# @version 1.0.1
+# @version 1.0.0
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/直播录屏.py
 # @description 直播录屏（OmniBox）：lubosp / lookluping，VIP直链 + 免费POST解析
 
@@ -70,6 +70,7 @@ async def _http(url, method="GET", form=None, referer=""):
     }
     opts = {"method": method, "headers": headers, "timeout": 15}
     if method == "POST" and form is not None:
+        # form as querystring body
         body = "&".join("%s=%s" % (quote(str(k)), quote(str(v))) for k, v in form.items())
         opts["body"] = body
         headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -220,6 +221,7 @@ async def category(params, context):
             items = _parse_vip(hm.group(1) if hm else "")
             return {"list": items, "page": 1, "pagecount": 1, "total": len(items)}
         if tid == "zouguang":
+            # scan a few vip bases
             pool = []
             seen = set()
             for base in ("type01", "type01/column02", "type01/column11", "type01/column12", "type27", "toupai/type28"):
@@ -235,12 +237,8 @@ async def category(params, context):
             return {"list": page_items, "page": page, "pagecount": pc, "total": len(pool)}
         base = VIP_CATS.get(tid)
         if base:
-            # 分页后缀站点混用：type01 为 index_N.php，其余多为 index_N.html
-            url = host + "/" + base + "/" if page == 1 else host + "/" + base + "/index_%d.php" % page
+            url = host + "/" + base + "/" if page == 1 else host + "/" + base + "/index_%d.html" % page
             _, body, _ = await _http(url, referer=host + "/")
-            if page > 1 and not _parse_vip(body):
-                url = host + "/" + base + "/index_%d.html" % page
-                _, body, _ = await _http(url, referer=host + "/")
             if "信息提示" in (body or "")[:2000]:
                 return {"list": [], "page": page, "pagecount": page, "total": 0}
             items = _parse_vip(body)
@@ -250,6 +248,7 @@ async def category(params, context):
                 "pagecount": page + (1 if len(items) >= SIZE_PAGE else 0),
                 "total": len(items),
             }
+        # free
         url = host + "/free/" if page == 1 else host + "/free/index_%d.html" % page
         _, body, _ = await _http(url, referer=host + "/")
         if "信息提示" in (body or "")[:2000]:

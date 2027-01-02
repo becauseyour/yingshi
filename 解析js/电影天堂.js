@@ -2,7 +2,7 @@
 // @name 电影天堂
 // @author 
 // @description 刮削：支持，弹幕：支持，嗅探：支持
-// @version 1.0.7
+// @version 1.0.6
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/采集/电影天堂.js
 const OmniBox = require("omnibox_sdk");
 
@@ -231,9 +231,7 @@ function parseCategoryFilterParams(params = {}) {
         }
     }
 
-    if (params.extend && typeof params.extend === "object") {
-        Object.assign(result, params.extend);
-    } else if (params.extend) {
+    if (params.extend) {
         try {
             const decodedStr = Buffer.from(String(params.extend), "base64").toString("utf-8");
             const extObj = JSON.parse(decodedStr);
@@ -424,9 +422,6 @@ function convertToPlaySources(vodPlayFrom, vodPlayUrl, vodId, detailVodName = ""
             });
         }
     }
-    // 直链(m3u8等)线路排前面，避免默认先点share解析页线路
-    const isDirect = (src) => /\.(m3u8|mp4|flv)(\?|#|\|\|\||$)/i.test(String(src.episodes?.[0]?.playId || ""));
-    playSources.sort((a, b) => Number(isDirect(b)) - Number(isDirect(a)));
     return playSources;
 }
 
