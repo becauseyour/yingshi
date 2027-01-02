@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
-# @version 1.0.1
+# @version 1.0.5
 # @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
 import base64
