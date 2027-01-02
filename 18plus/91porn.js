@@ -1,10 +1,10 @@
 // @name 91porn
-// @version 2.1.0
+// @version 2.1.1
 // @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链；extend 填登录 Cookie 可看新视频）
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.js
 
 /**
- * 91porn — OmniBox JS v2.1.0
+ * 91porn — OmniBox JS v2.1.1
  * Python 版在用户 OmniBox 服务端列表一直为空（VM 通），改 Node https 直连，
  * 不依赖 OmniBox.request 抓站。功能与 py v1.0.6 对齐：
  * 域名池并行竞速、好标记优先判定、home 多路径兜底、登录墙标记、标题过滤。
@@ -69,7 +69,7 @@ function parseCookieString(str) {
 function extractCookieValue(value, depth = 0) {
   if (value == null || depth > 4) return "";
   if (typeof value === "object") {
-    for (const key of ["cookie", "Cookie", "91porn_cookie", "91PORN_COOKIE", "extend", "ext"]) {
+    for (const key of ["cookie", "Cookie", "91porn_cookie", "91PORN_COOKIE", "extend", "ext", "token", "config", "source"]) {
       if (value[key] != null) {
         const found = extractCookieValue(value[key], depth + 1);
         if (found) return found;
@@ -96,9 +96,14 @@ function extractCookieValue(value, depth = 0) {
 
 function applyExtend(params, context) {
   const candidates = [
+    typeof params === "string" ? params : null,
+    typeof context === "string" ? context : null,
     params && params.extend, params && params.cookie,
     context && context.extend, context && context.cookie,
     params && params.ext, context && context.ext,
+    params && params.config, context && context.config,
+    params && params.source, context && context.source,
+    params && params.token, context && context.token,
   ];
   for (const cand of candidates) {
     const raw = extractCookieValue(cand);
@@ -112,10 +117,27 @@ function applyExtend(params, context) {
   return Object.keys(userCookies).length > 0;
 }
 
-async function logCookieState() {
+// 只记形状不记值：定位 extend 到底以什么形态传进脚本
+function shapeOf(v) {
+  if (v == null) return "null";
+  if (typeof v === "string") return `str:${v.length}`;
+  if (Array.isArray(v)) return `arr:${v.length}`;
+  if (typeof v === "object") {
+    const keys = Object.keys(v).slice(0, 12).join(",");
+    const ext = v.extend != null ? ` extend=${shapeOf(v.extend)}`
+      : v.ext != null ? ` ext=${shapeOf(v.ext)}`
+      : v.cookie != null ? ` cookie=${shapeOf(v.cookie)}` : "";
+    return `obj{${keys}}${ext}`;
+  }
+  return typeof v;
+}
+
+async function logCookieState(params, context) {
   if (cookieLogged) return;
   cookieLogged = true;
-  await log("info", `[91porn][init] cookie=${Object.keys(userCookies).length ? "on" : "off"}`);
+  await log("info",
+    `[91porn][init] cookie=${Object.keys(userCookies).length ? "on" : "off"}` +
+    ` params=${shapeOf(params)} context=${shapeOf(context)}`);
 }
 
 async function log(level, msg) {
@@ -435,7 +457,7 @@ function getEvUrl(html, detailUrl, host) {
 }
 
 async function home(params, context) {
-  applyExtend(params, context); await logCookieState();
+  applyExtend(params, context); await logCookieState(params, context);
   const classes = Object.entries(CLASS_MAP).map(([k, v]) => ({ type_id: k, type_name: v }));
   try {
     let lst = [];
@@ -455,7 +477,7 @@ async function home(params, context) {
 }
 
 async function category(params, context) {
-  applyExtend(params, context); await logCookieState();
+  applyExtend(params, context); await logCookieState(params, context);
   const p = params || {};
   const tid = String(p.categoryId || p.tid || p.type_id || "watch");
   const pg = Math.max(1, parseInt(p.page || p.pg || 1, 10) || 1);
@@ -479,7 +501,7 @@ async function category(params, context) {
 }
 
 async function search(params, context) {
-  applyExtend(params, context); await logCookieState();
+  applyExtend(params, context); await logCookieState(params, context);
   const p = params || {};
   const key = String(p.keyword || p.wd || p.key || "").trim();
   const pg = Math.max(1, parseInt(p.page || p.pg || 1, 10) || 1);
@@ -527,7 +549,7 @@ async function resolveDirect(detailUrl) {
 }
 
 async function detail(params, context) {
-  applyExtend(params, context); await logCookieState();
+  applyExtend(params, context); await logCookieState(params, context);
   const p = params || {};
   let vodId = p.videoId || p.id || p.ids || "";
   if (Array.isArray(vodId)) vodId = vodId[0] || "";
@@ -588,7 +610,7 @@ async function detail(params, context) {
 }
 
 async function play(params, context) {
-  applyExtend(params, context); await logCookieState();
+  applyExtend(params, context); await logCookieState(params, context);
   const p = params || {};
   let playId = String(p.playId || p.url || p.id || "").trim();
   const flag = String(p.flag || p.source || "小七专线");
@@ -632,7 +654,7 @@ async function init(params, context) {
   // extend 可为 Cookie 字符串 / {"cookie":"..."} / {"91porn_cookie":"..."}；不填=游客
   applyExtend(params, context);
   if (typeof params === "string") applyExtend({ extend: params }, context);
-  await logCookieState();
+  await logCookieState(params, context);
   return {};
 }
 
