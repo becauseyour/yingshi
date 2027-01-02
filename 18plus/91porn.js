@@ -1,14 +1,14 @@
 // @name 91porn
-// @version 2.1.1
-// @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链；extend 填登录 Cookie 可看新视频）
+// @version 2.1.2
+// @description 91porn OmniBox 源（JS 版）：https 直连 / 域名池竞速 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链；服务端环境变量 COOKIE_91PORN 填登录 Cookie 可看新视频）
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.js
 
 /**
- * 91porn — OmniBox JS v2.1.1
+ * 91porn — OmniBox JS v2.1.2
  * Python 版在用户 OmniBox 服务端列表一直为空（VM 通），改 Node https 直连，
  * 不依赖 OmniBox.request 抓站。功能与 py v1.0.6 对齐：
  * 域名池并行竞速、好标记优先判定、home 多路径兜底、登录墙标记、标题过滤。
- * 可选登录：源 extend 填 Cookie 字符串或 {"cookie":"..."}，不填=游客行为原样；
+ * 可选登录：服务端环境变量 COOKIE_91PORN 填 Cookie 字符串，不填=游客行为原样；
  * Cookie 只存使用者本地配置，绝不写死进仓库，日志只记 cookie=on/off。
  */
 
@@ -95,7 +95,10 @@ function extractCookieValue(value, depth = 0) {
 }
 
 function applyExtend(params, context) {
+  // OmniBox 不把源 extend 传给 JS 源（2027-01-02 用户日志实测 params/context 无 extend），
+  // 登录 Cookie 改走服务端环境变量 COOKIE_91PORN；extend 候选保留兼容其他宿主
   const candidates = [
+    typeof process !== "undefined" && process.env ? process.env.COOKIE_91PORN : null,
     typeof params === "string" ? params : null,
     typeof context === "string" ? context : null,
     params && params.extend, params && params.cookie,
