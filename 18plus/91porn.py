@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 # @name 91porn
-# @version 1.0.3
+# @version 1.0.4
 # @description 91porn OmniBox 源：域名池自愈 / strencode2 解码 / 未成年人标题过滤 / 新视频登录墙识别（游客仅 30 天前视频出直链）
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/91porn.py
+import asyncio
 import base64
 import gzip
 import html as html_lib
@@ -97,21 +98,12 @@ def _content_ok(text):
     t = text.strip()
     if len(t) < 300:
         return False
-    low = t.lower()
-    for bad in (
-        "cf-browser-verification",
-        "challenge-platform",
-        "just a moment",
-        "attention required",
-        "cdn-cgi/l/chk_jsch",
-    ):
-        if bad in low:
-            return False
-    if "我已年满18岁" in t or "i am at least 18 years" in low:
-        return False
+    # 好标记优先：正常页也带 CF JSD 信标 challenge-platform/scripts/jsd，
+    # 先查坏标记会误杀 716.sol148.com/91porn.com 等可用域名（2027-01-02 实测）
     for good in ("view_video.php", "viewkey=", "strencode2", "strencode(", "player_one", "是真的"):
         if good in t:
             return True
+    return False
     # 不能只看长度：ev.php 垃圾页 3.3k 也 >3000，会把主机切到坏域名连带搜索全空
     return False
 
@@ -145,51 +137,23 @@ async def _request_once(url, referer="", timeout=12):
                 text = body.decode("latin1", errors="ignore")
         else:
             text = str(body or "")
+            if text[:2] == "\x1f\x8b" or text[:1] == "\x78":
+                try:
+                    raw = text.encode("latin1", errors="ignore")
+                    text = (gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else zlib.decompress(raw)).decode("utf-8", errors="replace")
+                except Exception:
+                    pass
         return status, text
     except Exception as e:
         return -1, str(e)
 
 
-async def _probe_host(host):
-    base = host.rstrip("/")
-    code, text = await _request_once(base + "/zj.php", referer=host, timeout=8)
-    if code == 200 and "鉴别网站真假" in text and "是真的" in text:
-        return True
-    code, text = await _request_once(base + "/index.php", referer=host, timeout=8)
-    return code == 200 and _content_ok(text)
-
-
-async def _discover_host():
-    # cache
-    try:
-        cached = await OmniBox.getCache("91porn_valid_host")
-        if cached and str(cached).startswith("http"):
-            cand = str(cached).strip().rstrip("/") + "/"
-            if cand in HOSTS and await _probe_host(cand):
-                _state["host"] = cand
-                _state["checked"] = True
-                return
-    except Exception:
-        pass
-    for host in HOSTS:
-        if await _probe_host(host):
-            _state["host"] = host
-            _state["checked"] = True
-            try:
-                await OmniBox.setCache("91porn_valid_host", host, 3600)
-            except Exception:
-                pass
-            return
-    _state["checked"] = True
-
-
-async def _fetch(url, referer="", timeout=12):
-    if not _state["checked"]:
-        await _discover_host()
-
-    host_order = [_state["host"]] + [h for h in HOSTS if h != _state["host"]]
-    tried = set()
-    for host in host_order:
+async def _fetch(url, referer="", timeout=8):
+    # 域名并行竞速：串行逐个试 9 域名×2 探测在用户网络慢/被拦时总耗时过百秒，
+    # handler 超时即列表为空。并行首个内容合格者胜出，总预算约 timeout 秒。
+    order = [_state["host"]] + [h for h in HOSTS if h != _state["host"]]
+    targets = []
+    for host in order:
         target = url
         replaced = False
         for old in HOSTS:
@@ -199,18 +163,41 @@ async def _fetch(url, referer="", timeout=12):
                 break
         if not replaced and not target.startswith("http"):
             target = host.rstrip("/") + "/" + target.lstrip("/")
-        if target in tried:
-            continue
-        tried.add(target)
+        if target not in [t for _, t in targets]:
+            targets.append((host, target))
+
+    async def _one(host, target):
         code, text = await _request_once(target, referer=referer or host, timeout=timeout)
-        if code == 200 and _content_ok(text):
-            if host != _state["host"]:
-                _state["host"] = host
+        return host, target, code, text
+
+    tasks = [asyncio.ensure_future(_one(h, t)) for h, t in targets]
+    try:
+        pending = set(tasks)
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
                 try:
-                    await OmniBox.setCache("91porn_valid_host", host, 3600)
-                except Exception:
-                    pass
-            return 200, text
+                    host, target, code, text = task.result()
+                except Exception as e:
+                    await OmniBox.log("warn", "[91porn][fetch] exc=%s" % type(e).__name__)
+                    continue
+                if code == 200 and _content_ok(text):
+                    if host != _state["host"]:
+                        _state["host"] = host
+                        try:
+                            await OmniBox.setCache("91porn_valid_host", host, 3600)
+                        except Exception:
+                            pass
+                    _state["checked"] = True
+                    return 200, text
+                await OmniBox.log(
+                    "warn",
+                    "[91porn][fetch] url=%s status=%s len=%s" % (target[:90], code, len(text or "")),
+                )
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
     return 404, ""
 
 
@@ -387,9 +374,11 @@ def _is_login_gated(html):
 async def home(params, context):
     classes = [{"type_id": k, "type_name": v} for k, v in CLASS_MAP.items()]
     try:
-        await _discover_host()
         code, html = await _fetch(_state["host"] + "index.php")
         lst = _parse_video_items(html, _state["host"])
+        if not lst:
+            code, html = await _fetch(_state["host"] + "v.php?category=watch&viewtype=basic&page=1")
+            lst = _parse_video_items(html, _state["host"])
         await OmniBox.log("info", "[91porn][home] host=%s list=%s" % (_state["host"], len(lst)))
         return {"class": classes, "list": lst}
     except Exception as e:
