@@ -3,7 +3,7 @@
 // @author 梦
 // @description 资源网：详情与资源列表已接入；支持磁力/网盘资源展示
 // @dependencies cheerio
-// @version 1.2.6
+// @version 1.2.9
 // @downloadURL https://gh-proxy.org/https://github.com/Silent1566/OmniBox-Spider/raw/refs/heads/main/影视/磁力/不太灵.js
 
 const OmniBox = require("omnibox_sdk");
@@ -19,7 +19,7 @@ const MAGNET_PLAY_HEADERS = {
   "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
   Cookie: "",
 };
-const DRIVE_TYPE_CONFIG = (process.env.DRIVE_TYPE_CONFIG || "quark;uc;baidu;xunlei;ali;alipan;123pan;tianyi;115").split(';').map(t => t.trim().toLowerCase()).filter(Boolean);
+const DRIVE_TYPE_CONFIG = (process.env.DRIVE_TYPE_CONFIG || "quark;uc;baidu;xunlei;ali;alipan;123pan;tianyi;115;guangya").split(';').map(t => t.trim().toLowerCase()).filter(Boolean);
 const SOURCE_NAMES_CONFIG = (process.env.SOURCE_NAMES_CONFIG || "本地代理;服务端代理;直连").split(';').map(s => s.trim()).filter(Boolean);
 const DRIVE_ORDER = (process.env.DRIVE_ORDER || "baidu;tianyi;quark;uc;115;xunlei;ali;123pan").split(';').map(s => s.trim().toLowerCase()).filter(Boolean);
 
@@ -73,7 +73,8 @@ function normalizeText(value) {
 function normalizeSeedType(type, link) {
   const t = String(type || "").trim().toLowerCase();
   const u = String(link || "").trim().toLowerCase();
-  if (u.includes("pan.quark.cn")) return "quark";
+  if (u.includes("pan.quark.cn") || u.includes("pan.quaik.cn")) return "quark";
+  if (u.includes("guangyapan.com")) return "guangya";
   if (u.includes("pan.baidu.com")) return "baidu";
   if (u.includes("pan.xunlei.com")) return "xunlei";
   if (u.includes("alipan.com") || u.includes("aliyundrive.com")) return "ali";
@@ -81,10 +82,12 @@ function normalizeSeedType(type, link) {
   if (u.startsWith("ed2k://")) return "ed2k";
   if (/\.torrent($|\?)/i.test(u)) return "torrent";
   if (u.includes("cloud.189.cn")) return "tianyi";
-  if (u.includes("123684.com") || u.includes("123912.com") || u.includes("123pan.com")) return "123pan";
+  if (u.includes("123684.com") || u.includes("123912.com") || u.includes("123pan.com") || u.includes("123pan.cn")) return "123pan";
   if (u.includes("drive.uc.cn") || u.includes("disk.uc.cn")) return "uc";
   if (u.includes("115.com")) return "115";
   if (t === 'alipan') return 'ali';
+  if (t === '123') return '123pan';
+  if (t === 'baidu\'') return 'baidu';
   if (t === 'magnet' || t === 'magnet_url' || t === 'magnet_link') return 'magnet';
   if (t === 'ed2k' || t === 'ed2k_url' || t === 'ed2k_link') return 'ed2k';
   if (t === 'torrent') return 'torrent';
@@ -103,6 +106,8 @@ function getDriveDisplayName(driveType, displayName = "") {
   if (t === '115') return '115';
   if (t === 'tianyi') return '天翼';
   if (t === '123pan') return '123盘';
+  if (t === 'guangya') return '光鸭';
+  if (t === 'yidong') return '移动';
   return t || '网盘';
 }
 
@@ -211,6 +216,13 @@ function sortEpisodesByEpisodeNumber(episodes = []) {
     if (aRangeEnd !== bRangeEnd) return aRangeEnd - bRangeEnd;
     return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh-Hans-CN');
   });
+}
+
+function hasPlayableLink(ep) {
+  const pid = String(ep?.playId || "");
+  if (!pid) return false;
+  if (/^(magnet:|ed2k:\/\/|https?:\/\/)/i.test(pid)) return true;
+  try { const m = JSON.parse(pid); return Boolean(m.link || m.shareURL); } catch { return false; }
 }
 
 function buildSeedEpisode(item, fallbackTitle, extra = {}) {
@@ -333,8 +345,8 @@ async function home(params, context) {
 
 async function category(params, context) {
   try {
-    const page = Number(params.page || 1) || 1;
-    const categoryId = String(params.categoryId || params.type_id || "recommend");
+    const page = Number((params || {}).page || (params || {}).pg || 1) || 1;
+    const categoryId = String((params || {}).categoryId || (params || {}).tid || (params || {}).type_id || "recommend");
 
     let list = [];
     let limit = 24;
@@ -396,7 +408,7 @@ async function category(params, context) {
 
 async function detail(params, context) {
   try {
-    const videoId = String(params.videoId || params.id || params.vod_id || "").trim();
+    const videoId = String((params || {}).videoId || (params || {}).id || (params || {}).vod_id || "").trim();
     if (!videoId) return { list: [] };
 
     const res = await requestApi("getVideoDetail", { id: videoId });
@@ -414,7 +426,7 @@ async function detail(params, context) {
         index: idx + 1,
         directPlayable: true,
         simplePlayId: true,
-      })));
+      }))).filter(hasPlayableLink); // 站点磁力zlink已VIP墙清空(need_vip=1)，空link线路不展示
       if (episodes.length) {
         const prefix = getSeedSourcePrefix(episodes[0]?.seedType || 'magnet');
         playSources.push({ name: `${prefix}·${group}`, episodes: episodes.map(({ seedType, episodeNumber, episodeRangeStart, episodeRangeEnd, ...rest }) => rest) });
@@ -430,29 +442,36 @@ async function detail(params, context) {
         index: idx + 1,
         directPlayable: true,
         simplePlayId: true,
-      })));
+      }))).filter(hasPlayableLink); // 站点磁力zlink已VIP墙清空(need_vip=1)，空link线路不展示
       if (episodes.length) {
         const prefix = getSeedSourcePrefix(episodes[0]?.seedType || 'magnet');
         playSources.push({ name: `${prefix}资源`, episodes: episodes.map(({ seedType, episodeNumber, episodeRangeStart, episodeRangeEnd, ...rest }) => rest) });
       }
     }
 
-    // 网盘资源：按单个分享链接拆线路；展开失败则不显示该线路
+    // 网盘资源：游客可见上限 wp_visible_limit(实测3)条分享链接，其余 link 被 VIP 墙清空。
+    // 可见链接先试 OmniBox 网盘展开(需服务端网盘登录/支持该网盘)；展开失败不再整线丢弃，
+    // 改展示分享链接线路，play 以 parse=1 网页兜底打开分享页，避免详情 0 线。
     const seeds = v.movies_online_seed || {};
     const netdiskCounters = {};
+    let wpTotal = 0, wpVisible = 0, wpExpanded = 0, wpFallback = 0;
     for (const [group, items] of Object.entries(seeds)) {
       if (!Array.isArray(items) || !items.length) continue;
 
       for (let idx = 0; idx < items.length; idx++) {
         const item = items[idx];
+        wpTotal++;
         const shareURL = String(item?.link || "").trim();
+        // VIP 墙清空的 link 与站点测试数据(127.0.0.1 等本地地址)不展示
+        if (!/^https?:\/\//i.test(shareURL) || /^https?:\/\/(127\.|localhost)/i.test(shareURL)) continue;
+        wpVisible++;
         const seedType = normalizeSeedType(item?.type, shareURL);
         const episodes = [];
 
-        if (DRIVE_TYPE_CONFIG.includes(seedType) && /^https?:\/\//i.test(shareURL)) {
+        if (DRIVE_TYPE_CONFIG.includes(seedType)) {
           try {
             const driveInfo = await OmniBox.getDriveInfoByShareURL(shareURL);
-            await OmniBox.log("info", `[不太灵][detail] 网盘识别成功 group=${group}, seedType=${seedType}, displayName=${driveInfo?.displayName || ""}`);
+            await OmniBox.log("info", `[butailing][detail] 网盘识别成功 group=${group}, seedType=${seedType}, displayName=${driveInfo?.displayName || ""}`);
             const root = await OmniBox.getDriveFileList(shareURL, "0");
             const files = root?.files && Array.isArray(root.files) ? root.files : [];
             const videoFiles = await getAllVideoFiles(shareURL, files);
@@ -472,19 +491,34 @@ async function detail(params, context) {
               }
             }
           } catch (e) {
-            await OmniBox.log("warn", `[不太灵][detail] 网盘展开失败 group=${group}, shareURL=${shareURL}, message=${e.message}`);
+            await OmniBox.log("warn", `[butailing][detail] 网盘展开失败改分享链接兜底 group=${group}, seedType=${seedType}, message=${e.message}`);
           }
-        }
-
-        if (!episodes.length) {
-          await OmniBox.log("info", `[不太灵][detail] 跳过未展开的网盘线路 group=${group}, shareURL=${shareURL}`);
-          continue;
         }
 
         const driveDisplayName = getDriveDisplayName(seedType, "");
         netdiskCounters[driveDisplayName] = (netdiskCounters[driveDisplayName] || 0) + 1;
         const lineIndex = netdiskCounters[driveDisplayName];
 
+        if (!episodes.length) {
+          wpFallback++;
+          const code = String(item?.code || "").trim();
+          const seedName = normalizeText(item?.seed_name || v.title || "分享链接");
+          playSources.push({
+            name: `网盘·${driveDisplayName}${lineIndex}-分享链接`,
+            driveType: seedType,
+            episodes: [{
+              name: code ? `${seedName} [提取码:${code}]` : seedName,
+              playId: JSON.stringify({
+                link: shareURL, shareURL, seedType, code,
+                title: seedName, displayName: seedName,
+                vodName: String(v.title || ""), pic: String(v.image || ""),
+              }),
+            }],
+          });
+          continue;
+        }
+
+        wpExpanded++;
         for (const sourceName of SOURCE_NAMES_CONFIG) {
           const routeType = sourceName || "服务端代理";
           const routedEpisodes = episodes.map((ep) => {
@@ -508,6 +542,12 @@ async function detail(params, context) {
       }
     }
 
+    const eccaTotal = Object.values(ecca).reduce((n, items) => n + (Array.isArray(items) ? items.length : 0), 0);
+    const eccaLinked = Object.values(ecca).reduce((n, items) => n + (Array.isArray(items) ? items.filter((it) => String(it?.zlink || it?.down || "").trim()).length : 0), 0);
+    await OmniBox.log("info", `[butailing][detail] id=${videoId} need_vip=${v.need_vip} need_wp_vip=${v.need_wp_vip} magnet=${eccaLinked}/${eccaTotal} wp_visible=${wpVisible}/${wpTotal} wp_locked=${v.wp_locked ?? ""} expanded=${wpExpanded} share_fallback=${wpFallback} sources=${playSources.length}`);
+    if (!eccaLinked && eccaTotal) {
+      await OmniBox.log("warn", `[butailing][detail] 磁力 zlink 全被 VIP 墙清空(${eccaTotal}条 need_vip=1)，游客仅网盘分享链接可用`);
+    }
     const sortedPlaySources = sortPlaySourcesByDriveOrder(playSources);
     await OmniBox.log("info", `[不太灵][detail] id=${videoId}, sources=${sortedPlaySources.length}, eccaGroups=${Object.keys(ecca).length}, netdiskGroups=${Object.keys(seeds).length}, order=${sortedPlaySources.map(s => s.name).join(' | ')}`);
     return {
@@ -534,8 +574,8 @@ async function detail(params, context) {
 }
 
 async function search(params, context) {
-  const keyword = String(params.keyword || params.key || params.wd || "").trim();
-  const page = Number(params.page || 1) || 1;
+  const keyword = String((params || {}).keyword || (params || {}).key || (params || {}).wd || "").trim();
+  const page = Number((params || {}).page || (params || {}).pg || 1) || 1;
   try {
     const data = await requestApi("getVideoList", { sb: keyword, page, limit: 24 });
     const list = (((data || {}).data || {}).data || []).map(mapVideo);
@@ -559,7 +599,7 @@ async function search(params, context) {
 
 async function play(params, context) {
   try {
-    const raw = String(params.playId || params.play_id || "").trim();
+    const raw = String((params || {}).playId || (params || {}).play_id || (params || {}).url || (params || {}).id || "").trim();
     if (!raw) return { parse: 0, urls: [] };
     let meta = {};
     try {
@@ -568,7 +608,7 @@ async function play(params, context) {
       meta = { link: raw, title: "资源", displayName: "资源" };
     }
 
-    const link = String(meta.link || meta.shareURL || raw || "").trim();
+    const link = String(meta.link || meta.shareURL || (raw.startsWith("{") ? "" : raw) || "").trim(); // raw为JSON meta时不能把JSON本身当link
     const seedType = String(meta.seedType || normalizeSeedType("", link));
     const directPlayable = Boolean(meta.directPlayable ?? isDirectPlayableSeedType(seedType));
     await OmniBox.log("info", `[不太灵][play] type=${seedType}, directPlayable=${directPlayable}, link=${link}, shareURL=${meta.shareURL || ""}, fileId=${meta.fileId || ""}`);
@@ -577,7 +617,7 @@ async function play(params, context) {
       try {
         const source = context?.from || "web";
         let routeType = source === "web" ? (SOURCE_NAMES_CONFIG[1] || "服务端代理") : (SOURCE_NAMES_CONFIG[2] || "直连");
-        if (params.flag && String(params.flag).includes("-")) {
+        if ((params || {}).flag && String(params.flag).includes("-")) {
           const flagParts = String(params.flag).split("-");
           routeType = flagParts[flagParts.length - 1];
         }
@@ -608,6 +648,23 @@ async function play(params, context) {
       }
     }
 
+    // 网盘分享链接兜底(展开失败/未登录网盘)：网页打开分享页，百度缺 pwd 时补提取码
+    if (meta.shareURL && !meta.fileId && /^https?:\/\//i.test(link)) {
+      let shareLink = link;
+      const code = String(meta.code || "").trim();
+      if (code && seedType === "baidu" && !/[?&]pwd=/.test(shareLink)) {
+        shareLink += (shareLink.includes("?") ? "&" : "?") + "pwd=" + encodeURIComponent(code);
+      }
+      await OmniBox.log("info", `[butailing][play] 分享链接兜底 type=${seedType} code=${code ? "有" : "无"}`);
+      return {
+        parse: 1,
+        url: shareLink,
+        urls: [{ name: meta.displayName || meta.title || "分享链接", url: shareLink }],
+        header: {},
+        headers: {},
+      };
+    }
+
     // 资源网外链兜底
     if (/^(https?:\/\/|magnet:|ed2k:\/\/)/i.test(link)) {
       const header = /^(magnet:|ed2k:\/\/)/i.test(link) ? MAGNET_PLAY_HEADERS : {};
@@ -620,6 +677,10 @@ async function play(params, context) {
         headers: header};
     }
 
+    if (!link) {
+      await OmniBox.log("warn", `[butailing][play] 无可用地址(VIP墙空link) type=${seedType}`);
+      return { parse: 0, urls: [], header: {} };
+    }
     return {
       parse: 1,
       url: link,

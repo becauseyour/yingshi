@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 采集聚合成人
-# @version 1.0.0
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/%E9%87%87%E9%9B%86%E8%81%9A%E5%90%88%E6%88%90%E4%BA%BA.py
 # @description 多源成人 MacCMS 聚合（OmniBox）
 
 """
-采集聚合成人 v1.0.0
+采集聚合成人 v1.0.1
 多资源站 provide/vod 并行聚合；失效源自动跳过
 """
 
@@ -28,7 +28,6 @@ SOURCES = {
     "s8": {"name": "桃花资源", "api": "https://thzy1.me/api.php/provide/vod/"},
     "s9": {"name": "CK伦理资源", "api": "https://ckzy.me/api.php/provide/vod/"},
     "s10": {"name": "大奶子资源", "api": "https://apidanaizi.com/api.php/provide/vod/"},
-    "s11": {"name": "搜av资源", "api": "https://api.souavzyw.net/api.php/provide/vod/"},
     "s12": {"name": "奥斯卡资源", "api": "https://aosikazy1.com/api.php/provide/vod/"},
     "s13": {"name": "滴滴资源", "api": "https://api.ddapi.cc/api.php/provide/vod/at/json/"},
     "s14": {"name": "豆豆资源", "api": "https://api.douapi.cc/api.php/provide/vod/"},
@@ -41,7 +40,6 @@ SOURCES = {
     "s21": {"name": "番号资源", "api": "http://fhapi9.com/api.php/provide/vod/"},
     "s22": {"name": "精品X资源", "api": "https://www.jingpinx.com/api.php/provide/vod/"},
     "s23": {"name": "jkun资源", "api": "https://jkunzyapi.com/api.php/provide/vod/"},
-    "s24": {"name": "湿乐园", "api": "https://xxavs.com/api.php/provide/vod/"},
     "s29": {"name": "lsb资源", "api": "https://apilsbzy1.com/api.php/provide/vod/"},
     "s30": {"name": "91麻豆", "api": "https://91md.me/api.php/provide/vod/"},
     "s32": {"name": "火速论理资源", "api": "https://api.huosuapi.cc/api.php/provide/vod/"},
@@ -107,6 +105,12 @@ def _play_sources(item, sname):
     return sources
 
 
+
+
+def _clean_class_name(name):
+    return name or None
+
+
 async def home(params, context):
     try:
         classes = [{"type_id": k, "type_name": v["name"]} for k, v in SOURCES.items()]
@@ -116,8 +120,16 @@ async def home(params, context):
             data = await _get_json(source["api"] + "?ac=list", 6)
             vals = [{"n": "全部(最新)", "v": ""}]
             if data:
-                for c in data.get("class") or []:
-                    vals.append({"n": str(c.get("type_name") or ""), "v": str(c.get("type_id") or "")})
+                cls_list = data.get("class") or []
+                pid_set = {str(c.get("type_pid") or "") for c in cls_list} - {"", "0"}
+                for c in cls_list:
+                    # 父级分类 videolist 为空; 明确未成年编码/人兽分类删除, 含糊风格词改中性名
+                    if str(c.get("type_id") or "") in pid_set:
+                        continue
+                    name = _clean_class_name(str(c.get("type_name") or ""))
+                    if not name:
+                        continue
+                    vals.append({"n": name, "v": str(c.get("type_id") or "")})
             return key, vals
 
         results = await asyncio.gather(

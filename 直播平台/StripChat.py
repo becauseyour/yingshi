@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name StripChat
-# @version 1.1.0
+# @version 1.1.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/%E7%9B%B4%E6%92%AD%E5%B9%B3%E5%8F%B0/StripChat.py
 # @description StripChat 直播；仅展示在线房间
 
@@ -10,10 +10,12 @@ from urllib.parse import quote
 
 from spider_runner import OmniBox, run
 
+# 域名池顺序：主站 zh.stripchat.com 在部分网络被 Cloudflare 403，
+# 备用 zh.stripol.com 实测可用放首位；_api 仍按序自动切换并把可用域名提至队首。
 HOSTS = [
+    "https://zh.stripol.com",
     "https://zh.stripchat.com",
     "https://zh.stripchat.global",
-    "https://zh.stripol.com",
 ]
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0"
 CDN = "doppiocdn.org"

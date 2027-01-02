@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 瓜子影视
-# @version 1.0.0
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/瓜子影视.py
 # @description 瓜子影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -784,8 +784,8 @@ class Spider:
         self.siteUrl = ('h'+'ttps://gz360.tv/home')
         self.siteOrigin = ("htt"+"ps://gz360.tv")
         self.apiBase = ('htt'+'ps://haiwaiapi.1fc8ab0.com')
-        self.tgGroup = ('https://'+'t.me/tvshare23')
-        self.brandActor = "小七 TG群: @tvshare23"
+        self.tgGroup = ""
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self._ua = ("Mozilla"+"/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
         self.options = {}
@@ -1234,7 +1234,7 @@ class Spider:
             if clean:
                 names.append(clean)
         if names:
-            actor = "，".join(names) + "，小七 TG群: @tvshare23"
+            actor = "，".join(names)
         else:
             actor = self.brandActor
         meta = self._meta_text(vod.get(('v'+'od_continu')))
@@ -1247,7 +1247,7 @@ class Spider:
             if score:
                 meta = "评分 " + score
         brand_lines = [
-            "小七影视官方交流群：@tvshare23",
+            "小七影视",
             "当前主站：" + self.siteUrl,
             "━" * 28,
             "━" * 7,

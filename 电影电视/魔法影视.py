@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 魔法影视
-# @version 1.1.2
+# @version 1.1.4
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/魔法影视.py
 # @description 魔法影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -107,7 +107,7 @@ class Spider:
         self.mfClient = "web"
         self.referer = ("h"+"ttp://l98.cn/")
         self.brandName = "小七影视"
-        self.brandActor = "🦋 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.lineName = "小七专线"
         self._ua = ('M'+'ozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36')
@@ -382,7 +382,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视交流群: @tvshare23",
+            "小七影视",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

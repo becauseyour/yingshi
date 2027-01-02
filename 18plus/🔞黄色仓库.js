@@ -1,5 +1,5 @@
 // @name 黄色仓库
-// @version 1.4.0
+// @version 1.4.2
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/🔞黄色仓库.js
 /**
  * 黄色仓库 MacCMS 采集源（OmniBox）
@@ -96,14 +96,20 @@ function formatVideos(list) {
 
 function formatClasses(classes) {
   if (!Array.isArray(classes)) return [];
+  var pidSet = {};
+  classes.forEach(function (c) {
+    var pid = String((c && (c.type_pid || c.TypePID)) || "");
+    if (pid && pid !== "0") pidSet[pid] = 1;
+  });
   var seen = {};
   var out = [];
   for (var i = 0; i < classes.length; i++) {
     var cls = classes[i];
     if (!cls || typeof cls !== "object") continue;
     var typeId = String(cls.type_id || cls.TypeID || "");
-    var typeName = String(cls.type_name || cls.TypeName || "");
-    if (!typeId || seen[typeId]) continue;
+    var typeName = String(cls.type_name || cls.TypeName || "").trim();
+    // 父级分类 videolist 为空, 只保留叶子分类
+    if (!typeId || seen[typeId] || pidSet[typeId] || !typeName) continue;
     seen[typeId] = 1;
     out.push({ type_id: typeId, type_name: typeName || ("分类" + typeId) });
   }

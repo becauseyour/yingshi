@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 # @name 淫花宫
-# @version 1.0.0
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/淫花宫.py
 # @description 淫花宫站源（OmniBox 适配版）：苹果CMS 结构，HTML 直出
 
 """
-站点: https://breplc.yhg5.help
+站点: https://qcft.yhg3.xyz
 原 T3 接口已统一为 OmniBox handler (params, context)
 """
 
@@ -14,21 +14,29 @@ from urllib.parse import quote
 
 from spider_runner import OmniBox, run
 
-SITE_URL = "https://breplc.yhg5.help"
+SITE_URL = "https://qcft.yhg3.xyz"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 CLASSES = [
-    {"type_name": "熟母少妇", "type_id": "20"},
-    {"type_name": "网红直播", "type_id": "21"},
-    {"type_name": "自拍偷拍", "type_id": "22"},
-    {"type_name": "强奸乱伦", "type_id": "23"},
-    {"type_name": "高清国产", "type_id": "24"},
-    {"type_name": "韩国专区", "type_id": "25"},
-    {"type_name": "日本有码", "type_id": "26"},
-    {"type_name": "日本无码", "type_id": "27"},
-    {"type_name": "欧美情色", "type_id": "28"},
-    {"type_name": "动漫卡通", "type_id": "29"},
-    {"type_name": "三级伦理", "type_id": "30"},
+    {"type_name": "素人自拍", "type_id": "20"},
+    {"type_name": "华语传媒", "type_id": "21"},
+    {"type_name": "网曝黑料", "type_id": "22"},
+    {"type_name": "狼友探花", "type_id": "23"},
+    {"type_name": "热舞直播", "type_id": "24"},
+    {"type_name": "高清中字", "type_id": "25"},
+    {"type_name": "无码专区", "type_id": "26"},
+    {"type_name": "亚洲有码", "type_id": "27"},
+    {"type_name": "制服丝袜", "type_id": "28"},
+    {"type_name": "人妻熟女", "type_id": "29"},
+    {"type_name": "爆乳专区", "type_id": "30"},
+    {"type_name": "家庭乱伦", "type_id": "31"},
+    {"type_name": "激情口爆", "type_id": "32"},
+    {"type_name": "变态重口", "type_id": "33"},
+    {"type_name": "欧美风情", "type_id": "34"},
+    {"type_name": "激情动漫", "type_id": "35"},
+    {"type_name": "三级伦理", "type_id": "36"},
+    {"type_name": "精选解说", "type_id": "37"},
+    {"type_name": "原创AI短剧", "type_id": "38"},
 ]
 
 
@@ -40,11 +48,16 @@ def _to_int(v, default=0):
 
 
 async def _fetch(url):
-    res = await OmniBox.request(
-        url,
-        {"method": "GET", "headers": {"User-Agent": UA, "Referer": SITE_URL + "/"}, "timeout": 15},
-    )
+    # 子路径有 _vpass cookie 挑战（429），带 cookie + _v 参数即过
+    headers = {"User-Agent": UA, "Referer": SITE_URL + "/", "Cookie": "_vpass=1"}
+    res = await OmniBox.request(url, {"method": "GET", "headers": headers, "timeout": 15})
+    if (res.get("statusCode") or 0) == 429:
+        sep = "&" if "?" in url else "?"
+        res = await OmniBox.request(
+            url + sep + "_v=abc123", {"method": "GET", "headers": headers, "timeout": 15}
+        )
     if (res.get("statusCode") or 0) != 200:
+        await OmniBox.log("error", "[yhg] fetch %s -> %s" % (url, res.get("statusCode")))
         return ""
     return res.get("body") or ""
 
@@ -53,10 +66,12 @@ def _parse_list(html, limit=0):
     videos = []
     link_items = re.findall(r'<a[^>]*href="/(\d+\.html)"[^>]*title="([^"]*)"', html or "", re.S)
     img_items = re.findall(r'<img[^>]*(?:data-original|src)="([^"]*)"', html or "", re.S)
+    seen = set()
     for i, (url, title) in enumerate(link_items):
         vid = re.search(r"(\d+)\.html", url)
-        if not vid:
+        if not vid or vid.group(1) in seen or not title.strip():
             continue
+        seen.add(vid.group(1))
         img = img_items[i] if i < len(img_items) else ""
         videos.append({
             "vod_id": vid.group(1),
@@ -81,12 +96,12 @@ async def home(params, context):
 
 async def category(params, context):
     try:
-        tid = str((params or {}).get("categoryId") or "20")
+        tid = str((params or {}).get("categoryId") or (params or {}).get("tid") or "20")
         page = _to_int((params or {}).get("page"), 1) or 1
         await OmniBox.log("info", f"[category] categoryId={tid}, page={page}")
         url = f"{SITE_URL}/vodtype/{tid}.html"
         if page > 1:
-            url = f"{SITE_URL}/vodtype/{tid}/page/{page}.html"
+            url = f"{SITE_URL}/vodtype/{tid}-{page}.html"
         html = await _fetch(url)
         videos = _parse_list(html)
         return {
@@ -103,7 +118,7 @@ async def category(params, context):
 
 async def detail(params, context):
     try:
-        vid = str((params or {}).get("videoId") or "")
+        vid = str((params or {}).get("videoId") or (params or {}).get("id") or "")
         if not vid:
             return {"list": []}
         await OmniBox.log("info", f"[detail] videoId={vid}")
@@ -135,21 +150,7 @@ async def search(params, context):
             return {"list": [], "page": 1, "pagecount": 0, "total": 0, "limit": 30}
         await OmniBox.log("info", f"[search] keyword={key}")
         html = await _fetch(f"{SITE_URL}/s/{quote(key)}.html")
-        items = re.findall(
-            r'<a[^>]*href="/(\d+\.html)"[^>]*title="([^"]*)"[^>]*>.*?<img[^>]*(?:data-original|src)="([^"]*)"',
-            html or "",
-            re.S,
-        )
-        videos = []
-        for url, title, img in items:
-            vid = re.search(r"(\d+)\.html", url)
-            if vid:
-                videos.append({
-                    "vod_id": vid.group(1),
-                    "vod_name": title,
-                    "vod_pic": img,
-                    "vod_remarks": "",
-                })
+        videos = _parse_list(html)
         return {"list": videos, "page": 1, "pagecount": 1, "limit": 30, "total": len(videos)}
     except Exception as e:
         await OmniBox.log("error", f"[search] 失败: {e}")

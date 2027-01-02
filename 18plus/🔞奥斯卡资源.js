@@ -1,4 +1,5 @@
 // @name 奥斯卡资源
+// @version 1.0.2
 /**
  * OmniBox 采集站直接爬虫脚本
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/🔞奥斯卡资源.js
@@ -107,6 +108,12 @@ async function requestSiteAPI(params = {}) {
       if (!body || body === "closed") {
         throw new Error("empty body");
       }
+      if (body.startsWith("err")) {
+        // 站点禁用搜索等接口时返回 err 文本, 换镜像也一样, 直接放弃重试
+        const e = new Error(body.slice(0, 60));
+        e.noRetry = true;
+        throw e;
+      }
       const data = JSON.parse(body);
       if (data && (data.list || data.class || data.code === 1)) {
         return data;
@@ -115,6 +122,7 @@ async function requestSiteAPI(params = {}) {
     } catch (error) {
       lastError = error;
       OmniBox.log("warn", `镜像失败 ${base}: ${error.message}`);
+      if (error.noRetry) break;
     }
   }
   OmniBox.log("error", `请求采集站失败: ${lastError && lastError.message}`);
@@ -353,6 +361,12 @@ function formatClasses(classes) {
   const seen = new Set();
   const result = [];
 
+  function cleanClassName(name) { return name; }
+  // 父级分类(有子分类) videolist 为空, 只保留叶子分类
+  const pidSet = new Set(
+    classes.map((c) => String((c && (c.type_pid || c.TypePID)) || "")).filter((x) => x && x !== "0")
+  );
+
   for (const cls of classes) {
     if (typeof cls !== "object" || cls === null) {
       continue;
@@ -360,10 +374,10 @@ function formatClasses(classes) {
 
     const typeId = String(cls.type_id || cls.TypeID || "");
     const typePid = String(cls.type_pid || cls.TypePID || "");
-    const typeName = String(cls.type_name || cls.TypeName || "").trim();
+    const typeName = cleanClassName(String(cls.type_name || cls.TypeName || "").trim());
 
-    // 去重
-    if (!typeId || seen.has(typeId)) {
+    // 去重/父级分类/审查删除
+    if (!typeId || !typeName || seen.has(typeId) || pidSet.has(typeId)) {
       continue;
     }
     seen.add(typeId);

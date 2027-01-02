@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 色直播聚合
-# @version 1.0.0
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/色直播聚合.py
 # @description 色直播聚合（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 from spider_runner import OmniBox, run
@@ -137,9 +137,8 @@ class Spider:
         self.net = _OmniNet()
         self.siteName = "色播聚合"
         self.siteUrl = ("http:"+"//api.hclyz.com:81/mf")
-        self.tgGroup = ('https:'+'//t.me/tvshare23')
         self.brandName = "小七影视"
-        self.brandActor = "小七 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.lineName = "小七专线"
         self.feedLineName = "小七专线"
@@ -427,7 +426,7 @@ class Spider:
             raise ValueError("缺少视频编号")
 
         brand_lines = [
-            "小七影视官方交流群：@tvshare23",
+            "小七影视",
             "当前主站：" + self.siteUrl,
             "━" * 28,
             "━" * 7,

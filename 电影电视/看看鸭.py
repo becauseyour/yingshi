@@ -1,21 +1,22 @@
 # -*- coding: utf-8 -*-
 # @name 看看鸭
-# @version 1.0.0
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/看看鸭.py
-# @description 看看鸭（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
+# @description 看看鸭（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；自生成会话标识过人机验证，不依赖宿主回传 Set-Cookie；不使用新版 SDK 已移除的方法
 import base64
 import json
 import random
 import re
 import time
 import urllib.parse
+import uuid
 
 from spider_runner import OmniBox, run
 
 BRAND_NAME = "小七影视"
-BRAND_ACTOR = "小七 TG群: @tvshare23"
+BRAND_ACTOR = "小七影视"
 BRAND_DIRECTOR = "小七影视"
-TG_GROUP = ("http"+"s://t.me/tvshare23")
+TG_GROUP = ""
 BASE = ('ht'+'tps://www.kankanya.me')
 HOST = ('www.kank'+'anya.me')
 UA = ("Mozilla"+"/5.0 (iPhone; CPU iPhone OS 16_1_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.1 Mobile/15E148 Safari/604.1")
@@ -356,7 +357,7 @@ def format_remarks(brand="小七影视", meta=""):
 
 def _brand_content(site_url, body):
     lines = [
-        "小七影视官方交流群：@tvshare23",
+        "小七影视",
         "当前主站：" + site_url,
         "━" * 28,
         "━" * 7,
@@ -375,6 +376,15 @@ class _OmniNet:
 
     def __init__(self):
         self._cookies = {}
+        # 自生成 PHPSESSID（仅内存）：站点采用客户端给的 session id，
+        # robot.php 把已验证标记写进该 session；不依赖宿主回传 Set-Cookie
+        # （宿主 fetch 常隐藏 set-cookie 头，靠回传存 cookie 会验证死循环）。
+        self.session_id = uuid.uuid4().hex[:26]
+        self.verified_at = 0
+
+    def rotate_session(self):
+        self.session_id = uuid.uuid4().hex[:26]
+        self.verified_at = 0
 
     async def req(self, url, options=None):
         options = options or {}
@@ -384,9 +394,11 @@ class _OmniNet:
             if str(k).lower() in ("accept-encoding", "connection", "content-length", "host"):
                 continue
             headers[k] = v
-        if self._cookies and not any(str(k).lower() == "cookie" for k in headers):
+        if not any(str(k).lower() == "cookie" for k in headers):
+            jar = dict(self._cookies)
+            jar["PHPSESSID"] = self.session_id
             headers["Cookie"] = "; ".join(
-                "%s=%s" % (k, v) for k, v in self._cookies.items()
+                "%s=%s" % (k, v) for k, v in jar.items()
             )
         method = str(options.get("method") or "GET").upper()
         try:
@@ -394,7 +406,7 @@ class _OmniNet:
         except Exception:
             timeout_ms = 0
         timeout = timeout_ms / 1000.0 if timeout_ms > 100 else (timeout_ms or 12)
-        opts = {"method": method, "headers": headers, "timeout": max(8, min(20, timeout))}
+        opts = {"method": method, "headers": headers, "timeout": max(8, min(20, timeout)), "cookie": True}
         if "body" in options and options.get("body") is not None:
             raw_body = options.get("body")
             if isinstance(raw_body, (list, tuple)):
@@ -445,7 +457,27 @@ class _OmniNet:
                         pair = str(val).split(";", 1)[0].strip()
                         if "=" in pair:
                             ck, cv = pair.split("=", 1)
-                            self._cookies[ck.strip()] = cv.strip()
+                            if ck.strip().upper() != "PHPSESSID":
+                                self._cookies[ck.strip()] = cv.strip()
+        if isinstance(body, (bytes, bytearray)) and body:
+            enc = ""
+            if isinstance(resp_headers, dict):
+                for hk, hv in resp_headers.items():
+                    if str(hk).lower() == "content-encoding":
+                        enc = str(hv).lower()
+            raw_b = bytes(body)
+            try:
+                if "gzip" in enc or raw_b[:2] == b"\x1f\x8b":
+                    import gzip as _gz
+                    body = _gz.decompress(raw_b)
+                elif "deflate" in enc:
+                    import zlib as _zl
+                    try:
+                        body = _zl.decompress(raw_b)
+                    except Exception:
+                        body = _zl.decompress(raw_b, -_zl.MAX_WBITS)
+            except Exception:
+                body = raw_b
         try:
             code = int(res.get("statusCode") or res.get("status") or res.get("code") or 0)
         except Exception:
@@ -537,30 +569,59 @@ class Spider:
     def _is_verify(self, text):
         return ("robot."+"php") in text and bool(re.findall(r'encrypt\("([^"]+)"\)', text))
 
+    async def _klog(self, msg):
+        try:
+            await OmniBox.log("info", "[kankanya] " + msg)
+        except Exception:
+            pass
+
     async def _cached(self, url, ttl):
         now = time.time()
         hit = self._cache.get(url)
         if hit and now - hit[1] < ttl:
             return hit[0], hit[2], hit[3]
         status, final, text = (await self._fetch(url))
-        self._cache[url] = (status, now, final, text)
+        # 验证页/空壳不进缓存，避免空结果被缓存成成功
+        if not self._is_verify(text) and len(text or "") > 2000:
+            self._cache[url] = (status, now, final, text)
         return status, final, text
 
+    async def _solve_verify(self, page_url, text):
+        seeds = re.findall(r'encrypt\("([^"]+)"\)', text or "")
+        if seeds:
+            seed = seeds[-1]
+        else:
+            seed = base64.b64encode(str(int(time.time())).encode()).decode()
+        payload = {"value": _encrypt(page_url), "token": _encrypt(seed)}
+        code, _f, resp = await self._raw(BASE + "/robot.php", data=payload, referer=page_url)
+        ok = '"ok"' in (resp or "")
+        await self._klog("verify POST robot.php status=%s ok=%s" % (code, ok))
+        return ok
+
     async def _fetch(self, url):
-        try:
-            status, final, text = (await self._raw(url))
-        except Exception:
-            status, final, text = (await self._raw(url))
+        last_err = None
+        for attempt in range(2):
+            try:
+                status, final, text = await self._raw(url)
+                break
+            except Exception as e:
+                last_err = e
+                if attempt == 1:
+                    raise
+        await self._klog("GET %s status=%s len=%s verify=%s" % (url, status, len(text or ""), self._is_verify(text)))
+        # 有界重试：同 session 解一次，仍验证则换新 session 再解一次
+        for round_no in range(2):
+            if not self._is_verify(text):
+                self.net.verified_at = time.time()
+                return status, final, text
+            await self._solve_verify(final, text)
+            status, final, text = await self._raw(url)
+            await self._klog("after verify round=%s GET %s status=%s len=%s verify=%s" % (round_no, url, status, len(text or ""), self._is_verify(text)))
+            if self._is_verify(text) and round_no == 0:
+                self.net.rotate_session()
         if self._is_verify(text):
-            seeds = re.findall(r'encrypt\("([^"]+)"\)', text)
-            payload = {
-                "value": _encrypt(final),
-                "token": _encrypt(seeds[-1])
-            }
-            (await self._raw(BASE + ("/robot.p"+"hp"), data=payload, referer=final))
-            status, final, text = (await self._raw(url))
-            if self._is_verify(text):
-                raise RuntimeError("站点人机验证未通过")
+            raise RuntimeError("站点人机验证未通过")
+        self.net.verified_at = time.time()
         return status, final, text
 
     def _parse_cards(self, text):
@@ -628,7 +689,12 @@ class Spider:
     async def homeVideoContent(self):
         try:
             status, final, text = (await self._fetch(BASE + "/"))
-            return {"list": self._parse_cards(text)[:36]}
+            items = self._parse_cards(text)[:36]
+            if not items:
+                # 首页空壳时用电影分类第 1 页兜底（不缓存空结果）
+                _s, _f, ctext = await self._fetch(self._show_url("dianying", 1, {}))
+                items = self._parse_cards(ctext)[:36]
+            return {"list": items}
         except Exception as err:
             return {"list": [], "msg": "首页加载失败：%s" % err}
 
@@ -733,6 +799,8 @@ class Spider:
             merged = dict(ext) if ext else (filter if isinstance(filter, dict) else {})
             status, final, text = (await self._cached(self._show_url(slug, page, self._clean_filter(slug, merged)), 300))
             items = self._parse_cards(text)
+            if not items:
+                self._cache.pop(self._show_url(slug, page, self._clean_filter(slug, merged)), None)
             pagecount = self._pagecount(text, slug)
             if page > pagecount:
                 pagecount = page
@@ -929,7 +997,7 @@ class Spider:
             return {"parse": 0, "url": "", "msg": "播放地址为空"}
         if raw.startswith("http") and (".m3u8" in raw or ".mp4" in raw):
             return {"parse": 0, "url": raw, "header": {("User-Age"+"nt"): UA, "Referer": BASE + "/"}}
-        real = (await self._decode_vid(raw))
+        real = (await self._decode_vid(raw, final))
         if ('baidu.co'+'m/404') in real or real.endswith("/404.mp4"):
             real = ""
         if real.startswith("http") and ".m3u8" not in real.lower():
@@ -944,6 +1012,7 @@ class Spider:
                 }),
                 "header": {('U'+'ser-Agent'): UA}
             }
+        await self._klog("play direct decode failed, webpage fallback parse=1 play=%s" % url)
         relay = self._page_relay(raw)
         page_url = relay or (BASE + ('/kkypla'+'yer/index.php?vid=') + urllib.parse.quote(raw, safe=""))
         hdr = {("User-"+"Agent"): UA, "Referer": final}
@@ -1093,20 +1162,16 @@ class Spider:
         body = html.encode("utf-8")
         return [200, ('tex'+'t/html; charset=utf-8'), body]
 
-    async def _decode_vid(self, enc):
-        key = "vid:" + str(enc)
-        hit = self._cache.get(key)
-        if hit:
-            return hit[0]
+    async def _decode_vid(self, enc, referer=None):
+        # vid/直链短时效：每次 play 现取，绝不缓存旧直链
         for _attempt in range(2):
-            real = (await self._decode_once(enc))
+            real = (await self._decode_once(enc, referer))
             if real.startswith("http"):
-                self._cache[key] = (real, time.time(), real, real)
                 return real
             (await self.net.sleep(250))
         return ""
 
-    async def _decode_once(self, enc):
+    async def _decode_once(self, enc, referer=None):
         try:
             resp = (await self.net.req(BASE + ("/"+"kkyplayer/api.php"), {
                 "method": "POST",
@@ -1114,7 +1179,7 @@ class Spider:
                 "data": {"vid": enc},
                 "headers": {
                     ("Us"+"er-Agent"): UA,
-                    "Referer": BASE + "/"
+                    "Referer": referer or (BASE + "/")
                 },
                 "timeout": TIMEOUT_MS,
                 "cookie": True

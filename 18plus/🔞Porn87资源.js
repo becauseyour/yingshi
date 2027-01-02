@@ -1,5 +1,5 @@
 // @name Porn87影视源
-// @version 1.0.0
+// @version 1.0.2
 // @description Porn87 高性能解析脚本，支持硬解直链与双端分离逻辑
 // @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/🔞Porn87资源.js
 // @dependencies cheerio
@@ -90,6 +90,7 @@ async function home(params, context) {
         classes.push({ type_name: '最新影片', type_id: '/main/tag?lineup=create_time' });
         classes.push({ type_name: '最热门', type_id: '/main/tag?lineup=recent_views' });
 
+        const seenClass = new Set(classes.map((c) => c.type_id));
         $tags('a[href*="/main/tag?name="]').each((_, el) => {
             let name = $tags(el).text().trim();
             // 去除括号及括号内的英文 (例如 "高清日本AV (HD JAV)" -> "高清日本AV")
@@ -98,7 +99,8 @@ async function home(params, context) {
             const href = $tags(el).attr('href');
             if (name && href) {
                 const urlMatch = href.match(/(\/main\/tag\?name=[^&"'>]+)/);
-                if (urlMatch) {
+                if (urlMatch && !seenClass.has(urlMatch[1])) {
+                    seenClass.add(urlMatch[1]);
                     classes.push({
                         type_name: name,
                         type_id: urlMatch[1]

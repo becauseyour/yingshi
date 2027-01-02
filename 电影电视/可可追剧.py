@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 可可追剧
-# @version 1.0.0
+# @version 1.0.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/可可追剧.py
 # @description 可可追剧（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import gzip
@@ -18,7 +18,7 @@ PAGE_SIZE = 18
 HOME_SIZE = 40
 TIMEOUT_MS = 8000
 BRAND_NAME = "小七影视"
-BRAND_ACTOR = "小七 TG群: @tvshare23"
+BRAND_ACTOR = "小七影视"
 BRAND_DIRECTOR = "小七影视"
 PLAY_FROM = "小七专线"
 
@@ -369,7 +369,7 @@ def _clean_episode_name(name):
 
 def _brand_content(lines):
     block = []
-    block.append("小七影视官方交流群：@tvshare23")
+    block.append("小七影视")
     block.append("当前主站：" + HOST)
     block.append("━" * 28)
     block.append("━" * 7)

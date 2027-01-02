@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 阿福影视
-# @version 1.0.1
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/电影电视/阿福影视.py
 # @description 阿福影视（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 import re
@@ -103,7 +103,7 @@ class Spider:
         self.siteName = "阿福影视"
         self.siteUrl = ("https"+"://www.pbpb.tv")
         self.brandName = "小七影视"
-        self.brandActor = "🦋 TG群: @tvshare23"
+        self.brandActor = "小七影视"
         self.brandDirector = "小七影视"
         self.posterRatio = 0.67
         self._ua = ('Mozill'+'a/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1')
@@ -540,7 +540,7 @@ class Spider:
                 if idx < len(tabs):
                     raw_tab = tabs[idx]
                     if raw_tab and any(k in raw_tab for k in ("线", "路", "源", "专", "播")):
-                        line_name = "🦋 " + raw_tab
+                        line_name = "小七 " + raw_tab
                 sources.append((line_name, episodes))
         return sources
 
@@ -626,7 +626,7 @@ class Spider:
         for _ in range(28):
             rule += "━"
         return [
-            "小七影视交流群: @tvshare23",
+            "小七影视",
             "当前主站: %s" % self.siteUrl,
             rule
         ]

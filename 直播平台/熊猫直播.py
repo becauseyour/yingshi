@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 熊猫直播
-# @version 1.2.0
+# @version 1.2.2
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/直播平台/熊猫直播.py
 # @description PandaLive 熊猫直播，游客可看房间，官网网页默认播放（OmniBox 适配版）
 from spider_runner import OmniBox, run
@@ -16,6 +16,8 @@ except Exception:
     import urllib.error as _urlerr
     import urllib.parse as _urlparse
     import http.cookiejar as _cookiejar
+    import gzip as _gzip
+    import zlib as _zlib
     class _Resp:
         def __init__(self, status, body, headers=None, url=""):
             self.status_code = status
@@ -41,6 +43,27 @@ except Exception:
                 yield self.content[i:i + (chunk_size or 8192)]
         def close(self):
             pass
+    def _maybe_decompress(body, headers):
+        # 服务端/中间代理可能无视 identity 仍返回 gzip/deflate，垫片必须解压
+        # （移植自 shim-gzip-fix.zip 的熊猫 v1.0.3 垫片，现行 v1.2.0 垫片缺此逻辑）
+        if not body:
+            return body
+        try:
+            enc = ""
+            try:
+                enc = (headers.get("Content-Encoding") or headers.get("content-encoding") or "").lower()
+            except Exception:
+                pass
+            if "gzip" in enc or body[:2] == b"\x1f\x8b":
+                return _gzip.decompress(body)
+            if "deflate" in enc:
+                try:
+                    return _zlib.decompress(body)
+                except Exception:
+                    return _zlib.decompress(body, -_zlib.MAX_WBITS)
+        except Exception:
+            pass
+        return body
     def _do_once(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         if isinstance(timeout, (tuple, list)):
@@ -51,6 +74,8 @@ except Exception:
         body = None
         hdrs = dict(headers or {})
         hdrs.setdefault("Accept-Encoding", "identity")
+        # PandaLive 服务端会提前断开 keep-alive 连接导致响应截断(IncompleteRead)，强制 close
+        hdrs.setdefault("Connection", "close")
         if json is not None:
             body = _json.dumps(json).encode()
             hdrs.setdefault("Content-Type", "application/json")
@@ -77,23 +102,28 @@ except Exception:
                 try:
                     body = resp.read()
                 except Exception as _e:
-                    body = getattr(_e, "partial", b"") or b""
-                    if not body:
-                        raise
-                return _Resp(resp.status, body, resp.headers, resp.geturl())
+                    # 截断的 partial 对 JSON 无用（解析必失败），抛出让 _do 重试一次
+                    raise
+                _clen = resp.headers.get("Content-Length") if resp.headers else None
+                if _clen and len(body) < int(_clen):
+                    raise ConnectionResetError("truncated body %d/%s" % (len(body), _clen))
+                return _Resp(resp.status, _maybe_decompress(body, resp.headers), resp.headers, resp.geturl())
         except _urlerr.HTTPError as e:
-            return _Resp(e.code, e.read(), e.headers, url)
+            return _Resp(e.code, _maybe_decompress(e.read(), e.headers), e.headers, url)
     def _do(method, url, headers=None, data=None, timeout=15, params=None,
             json=None, verify=True, allow_redirects=True, opener=None, **kw):
         last = None
-        # 不重试：超时重试会把单请求 8s 放大成 24s，服务端网络不通时 handler 直接卡死；
-        # 容错交给上层多端点 fallback。
-        for _i in range(1):
+        # 一般不重试（超时重试放大耗时）；但断连/截断(RemoteDisconnected/IncompleteRead)
+        # 是 PandaLive 高频毛病，重试一次通常就通，只对这类异常重试。
+        for _i in range(2):
             try:
                 return _do_once(method, url, headers, data, timeout, params,
                                 json, verify, allow_redirects, opener, **kw)
             except Exception as e:
                 last = e
+                if type(e).__name__ not in ("RemoteDisconnected", "IncompleteRead",
+                                            "ConnectionResetError", "BrokenPipeError"):
+                    break
         raise last
     class _Session:
         def __init__(self):
@@ -101,18 +131,22 @@ except Exception:
             self.verify = True
             self.cookies = {}
             self._jar = _cookiejar.CookieJar()
-            self._opener = _urlreq.build_opener(_urlreq.HTTPCookieProcessor(self._jar))
+            self._opener = _urlreq.build_opener(_urlreq.ProxyHandler(), _urlreq.HTTPCookieProcessor(self._jar))
+            self._opener_insecure = _urlreq.build_opener(
+                _urlreq.ProxyHandler(),
+                _urlreq.HTTPCookieProcessor(self._jar),
+                _urlreq.HTTPSHandler(context=_ssl._create_unverified_context()))
         def _merge(self, headers):
             h = dict(self.headers); h.update(headers or {})
             return h
         def get(self, url, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("GET", url, self._merge(headers), timeout=timeout,
-                       opener=self._opener, **kw)
+                       opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def post(self, url, data=None, headers=None, timeout=15, **kw):
             kw.setdefault("verify", self.verify)
             return _do("POST", url, self._merge(headers), data=data,
-                       timeout=timeout, opener=self._opener, **kw)
+                       timeout=timeout, opener=(self._opener_insecure if kw.get("verify") is False else self._opener), **kw)
         def close(self):
             pass
     class _RequestsShim:
