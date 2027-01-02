@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # @name 百年直播18
-# @version 1.0.2
+# @version 1.0.3
 # @downloadURL https://raw.githubusercontent.com/becauseyour/yingshi/main/18plus/百年直播18.py
 # @description 百年直播18（OmniBox 适配版）：源自 FongMi v1.1.0，home/category/detail/search/play handler；不使用新版 SDK 已移除的方法
 # -*- coding: utf-8 -*-
@@ -31,7 +31,7 @@ def _format_remarks(brand, meta):
 PLATFORM_CLASSES = [
     {"type_id": ("jsonk"+"awayi.txt"), ('type_n'+'ame'): "卡哇伊"},
     {"type_id": ("jsonmihu"+".txt"), ("t"+"ype_name"): "咪狐"},
-    {"type_id": ('j'+'sonhuahudie.txt'), ('t'+'ype_name'): "小七花蝶"},
+    {"type_id": ('j'+'sonhuahudie.txt'), ('t'+'ype_name'): "花蝴蝶"},
     {"type_id": ("jso"+"nmitao.txt"), ('typ'+'e_name'): "蜜桃"},
     {"type_id": ('jsonfanj'+'iashequ.txt'), ("type_na"+"me"): "番茄社区"},
     {"type_id": ('json'+'LOVE.txt'), ("type_n"+"ame"): "LOVE"},
@@ -70,7 +70,7 @@ PLATFORM_CLASSES = [
     {"type_id": ('j'+'sonyinghuayui.txt'), ('t'+'ype_name'): "樱花雨i"},
     {"type_id": ("jso"+"npanta.txt"), ('typ'+'e_name'): "盘他"},
     {"type_id": ('jsonyese'+'.txt'), ("type_na"+"me"): "夜色"},
-    {"type_id": ('json'+'hudie.txt'), ("type_n"+"ame"): "小七蝶"},
+    {"type_id": ('json'+'hudie.txt'), ("type_n"+"ame"): "蝴蝶"},
     {"type_id": ("jsonxiao"+"tianxian.txt"), ('type_'+'name'): "小天仙"},
     {"type_id": ('js'+'onxingqu.txt'), ("type"+"_name"): "杏趣"},
     {"type_id": ('j'+'sonxiaohuaidan.txt'), ("typ"+"e_name"): "小坏蛋"},
@@ -94,7 +94,7 @@ PLATFORM_CLASSES = [
     {"type_id": ('j'+'sonlanguifang.txt'), ("typ"+"e_name"): "兰桂坊"},
     {"type_id": ("jsonD"+"ancelife.txt"), ('type_n'+'ame'): ("Dancelif"+"e")},
     {"type_id": ("j"+"sonxiaomengzhu.txt"), ('t'+'ype_name'): "小萌猪"},
-    {"type_id": ('j'+'sonhudiefei.txt'), ("typ"+"e_name"): "小七蝶飞"},
+    {"type_id": ('j'+'sonhudiefei.txt'), ("typ"+"e_name"): "蝴蝶飞"},
     {"type_id": ('jso'+'nyoumeng.txt'), ('type_nam'+'e'): "幽梦"},
     {"type_id": ("jsonlig"+"uiting.txt"), ('type'+'_name'): "丽柜厅"},
     {"type_id": ("jsonji"+"aolong.txt"), ("type_nam"+"e"): "蛟龙"},
